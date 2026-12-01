@@ -635,10 +635,34 @@ class PrintController extends Controller
                 }
             }
 
+            // saln_id (saln_declarant.id) is the link between a SALN and its rows.
+            // Without it, fall back to the old compliance_for (year or date) match.
+            $salnId = (int) $request->input('saln_id', 0);
+            if ($salnId > 0) {
+                $salnOwner = DB::table('hris.saln_declarant')->where('id', $salnId)->value('user_id');
+                if ((int) $salnOwner !== (int) $user_id) {
+                    return response('SALN record not found.', 404);
+                }
+            }
+            $applySalnScope = function ($query) use ($salnId, $complianceFor) {
+                if ($salnId > 0) {
+                    $query->where('saln_id', $salnId);
+                } elseif (!empty($complianceFor)) {
+                    if (strlen($complianceFor) === 4) {
+                        $query->whereYear('compliance_for', $complianceFor);
+                    } else {
+                        $query->where('compliance_for', $complianceFor);
+                    }
+                }
+                return $query;
+            };
+
             $declarant = DB::table('tdh_user.users as u')
-                ->leftJoin('hris.saln_declarant as d', function ($join) use ($complianceFor) {
+                ->leftJoin('hris.saln_declarant as d', function ($join) use ($complianceFor, $salnId) {
                     $join->on('u.id', '=', 'd.user_id');
-                    if (!empty($complianceFor)) {
+                    if ($salnId > 0) {
+                        $join->where('d.id', '=', $salnId);
+                    } elseif (!empty($complianceFor)) {
                         if (strlen($complianceFor) === 4) {
                             $join->whereYear('d.compliance_for', '=', $complianceFor);
                         } else {
@@ -677,9 +701,11 @@ class PrintController extends Controller
                 ->first();
 
             $spouse = DB::table('hris.family_backgrounds as f')
-                ->leftJoin('hris.saln_spouse as d', function ($join) use ($complianceFor) {
+                ->leftJoin('hris.saln_spouse as d', function ($join) use ($complianceFor, $salnId) {
                     $join->on('f.user_id', '=', 'd.user_id');
-                    if (!empty($complianceFor)) {
+                    if ($salnId > 0) {
+                        $join->where('d.saln_id', '=', $salnId);
+                    } elseif (!empty($complianceFor)) {
                         if (strlen($complianceFor) === 4) {
                             $join->whereYear('d.compliance_for', '=', $complianceFor);
                         } else {
@@ -704,13 +730,7 @@ class PrintController extends Controller
 
 
             $childrenQuery = SalnChildren::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $childrenQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $childrenQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($childrenQuery);
             $children = $childrenQuery->get();
             $children_count = count($children);
             $effective_children_count = max(4, $children_count);
@@ -869,13 +889,7 @@ class PrintController extends Controller
             }
 
             $marriagesQuery = Marriages::where('userid', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $marriagesQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $marriagesQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($marriagesQuery);
             $marriages = $marriagesQuery->take(2)->get();
             for ($i = 0; $i < count($marriages); $i++) {
                 $marriages_array[$i] = [
@@ -886,13 +900,7 @@ class PrintController extends Controller
             $real_properties_subtotal_a = 0;
             $real_properties_subtotal_b = 0;
             $realPropQuery = RealProperties::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $realPropQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $realPropQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($realPropQuery);
             $all_real_properties = $realPropQuery->get();
 
             foreach ($all_real_properties as $i => $prop) {
@@ -925,13 +933,7 @@ class PrintController extends Controller
 
             $spouse_real_properties_subtotal = 0;
             $spouseRealPropQuery = SpouseRealProperties::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $spouseRealPropQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $spouseRealPropQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($spouseRealPropQuery);
             $spouse_real_properties_db = $spouseRealPropQuery->get();
 
             foreach ($spouse_real_properties_db as $i => $prop) {
@@ -959,13 +961,7 @@ class PrintController extends Controller
             $personal_properties_subtotal_a = 0;
             $personal_properties_subtotal_b = 0;
             $personalPropQuery = PersonalProperties::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $personalPropQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $personalPropQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($personalPropQuery);
             $all_personal_properties = $personalPropQuery->get();
 
             foreach ($all_personal_properties as $i => $prop) {
@@ -993,13 +989,7 @@ class PrintController extends Controller
 
             $spouse_personal_properties_subtotal = 0;
             $spousePersonalPropQuery = SpousePersonalProperties::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $spousePersonalPropQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $spousePersonalPropQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($spousePersonalPropQuery);
             $spouse_personal_properties_db = $spousePersonalPropQuery->get();
 
             foreach ($spouse_personal_properties_db as $i => $prop) {
@@ -1022,13 +1012,7 @@ class PrintController extends Controller
             $liabilities_total_a = 0;
             $liabilities_total_b = 0;
             $liabilitiesQuery = Liabilities::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $liabilitiesQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $liabilitiesQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($liabilitiesQuery);
             $all_liabilities = $liabilitiesQuery->get();
 
             foreach ($all_liabilities as $i => $lib) {
@@ -1056,13 +1040,7 @@ class PrintController extends Controller
 
             $spouse_liabilities_total = 0;
             $spouseLiabilitiesQuery = SpouseLiabilities::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $spouseLiabilitiesQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $spouseLiabilitiesQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($spouseLiabilitiesQuery);
             $spouse_liabilities_db = $spouseLiabilitiesQuery->get();
 
             foreach ($spouse_liabilities_db as $i => $lib) {
@@ -1083,13 +1061,7 @@ class PrintController extends Controller
 
 
             $businessQuery = BusinessInterest::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $businessQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $businessQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($businessQuery);
             $all_business = $businessQuery->get();
 
             foreach ($all_business as $i => $bus) {
@@ -1114,13 +1086,7 @@ class PrintController extends Controller
 
 
             $spouseBusinessQuery = SpouseBusinessInterest::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $spouseBusinessQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $spouseBusinessQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($spouseBusinessQuery);
             $spouse_business_db = $spouseBusinessQuery->get();
             foreach ($spouse_business_db as $i => $bus) {
                 $entry = [
@@ -1139,13 +1105,7 @@ class PrintController extends Controller
 
 
             $relativesQuery = GovernmentRelative::where('user_id', $user_id);
-            if (!empty($complianceFor)) {
-                if (strlen($complianceFor) === 4) {
-                    $relativesQuery->whereYear('compliance_for', $complianceFor);
-                } else {
-                    $relativesQuery->where('compliance_for', $complianceFor);
-                }
-            }
+            $applySalnScope($relativesQuery);
             $all_relatives = $relativesQuery->get();
             foreach ($all_relatives as $i => $rel) {
                 $entry = [

@@ -23,15 +23,44 @@ use Illuminate\Support\Facades\Validator;
 
 class SalnController extends Controller
 {
+    /**
+     * Child tables of a SALN (saln_declarant.id = <table>.saln_id).
+     * Marriages keeps its owner in `userid`, every other table in `user_id`.
+     */
+    private const CHILD_MODELS = [
+        Spouse::class,
+        SalnChildren::class,
+        Marriages::class,
+        RealProperties::class,
+        PersonalProperties::class,
+        Liabilities::class,
+        BusinessInterest::class,
+        GovernmentRelative::class,
+        SpouseRealProperties::class,
+        SpousePersonalProperties::class,
+        SpouseLiabilities::class,
+        SpouseBusinessInterest::class,
+    ];
+
+    /** The logged-in user's SALN header with this id, or null. */
+    private function ownSaln($salnId)
+    {
+        if (empty($salnId)) {
+            return null;
+        }
+        return Declarant::where('id', (int) $salnId)
+            ->where('user_id', Auth::id())
+            ->first();
+    }
+
     public function getDeclarant(Request $request)
     {
         try {
+            $salnId = (int) $request->saln_id;
             $query = DB::table('tdh_user.users as u')
-                ->leftJoin('hris.saln_declarant as d', function($join) use ($request) {
-                    $join->on('u.id', '=', 'd.user_id');
-                    if ($request->has('compliance_for')) {
-                        $join->whereYear('d.compliance_for', '=', $request->compliance_for);
-                    }
+                ->leftJoin('hris.saln_declarant as d', function($join) use ($salnId) {
+                    $join->on('u.id', '=', 'd.user_id')
+                         ->where('d.id', '=', $salnId);
                 })
                 ->where('u.id', '=', Auth::id());
             
@@ -46,17 +75,9 @@ class SalnController extends Controller
     public function updateDeclarant(Request $request)
     {
         try {
-            $complianceDate = $request->compliance_for ?? date('Y-12-31');
-            $complianceYear = date('Y', strtotime($complianceDate));
-
-            $declarant = Declarant::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->first();
-
+            $declarant = $this->ownSaln($request->saln_id);
             if (!$declarant) {
-                $declarant = new Declarant;
-                $declarant->user_id = Auth::id();
-                $declarant->compliance_for = $complianceDate;
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
             }
 
             $declarant->position = $request->declarant_position;
@@ -76,19 +97,20 @@ class SalnController extends Controller
     public function updateSpouse(Request $request)
     {
         try {
-            $complianceDate = $request->compliance_for ?? date('Y-12-31');
-            $complianceYear = date('Y', strtotime($complianceDate));
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
 
-            $spouse = Spouse::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->first();
+            $spouse = Spouse::where('saln_id', $saln->id)->orderByDesc('id')->first();
             $familyBackground = FamilyBackground::where('user_id', Auth::id())->first();
 
             if (!$spouse) {
                 $spouse = new Spouse;
                 $spouse->user_id = Auth::id();
-                $spouse->compliance_for = $complianceDate;
+                $spouse->saln_id = $saln->id;
             }
+            $spouse->compliance_for = $saln->compliance_for;
 
             if(!$familyBackground){
                 $familyBackground = new FamilyBackground;
@@ -116,15 +138,16 @@ class SalnController extends Controller
     public function getDeclarantSpouse(Request $request)
     {
         try {
+            $salnId = (int) $request->saln_id;
             $query = DB::table('hris.family_backgrounds as f')
-                ->leftJoin('hris.saln_spouse as d', function($join) use ($request) {
-                    $join->on('f.user_id', '=', 'd.user_id');
-                    if ($request->has('compliance_for')) {
-                        $join->whereYear('d.compliance_for', '=', $request->compliance_for);
-                    }
+                ->leftJoin('hris.saln_spouse as d', function($join) use ($salnId) {
+                    $join->on('f.user_id', '=', 'd.user_id')
+                         ->where('d.saln_id', '=', $salnId);
                 })
-                ->where('f.user_id', '=', Auth::id());
-                
+                ->where('f.user_id', '=', Auth::id())
+                ->orderByDesc('d.id')
+                ->limit(1);
+
             $declarant = $query->get(['f.spouse_fname', 'f.spouse_mname', 'f.spouse_lname', 'd.position', 'd.agency',
                     'd.office', 'd.government_id_issued', 'd.government_id_no', 'd.date_issued']);
             return response(['code' => 200, 'results' => $declarant]);
@@ -158,7 +181,12 @@ class SalnController extends Controller
 
             $saln_children->name = $request->name;
             $saln_children->birthdate = $request->birthdate;
-            $saln_children->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $saln_children->saln_id = $saln->id;
+            $saln_children->compliance_for = $saln->compliance_for;
             $saln_children->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -170,14 +198,7 @@ class SalnController extends Controller
     {
         try {
             $query = SalnChildren::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -235,7 +256,12 @@ class SalnController extends Controller
             $real_properties->acquisition_year = $request->acquisition_year;
             $real_properties->acquisition_mode = $request->acquisition_mode;
             $real_properties->acquisition_cost = $request->acquisition_cost;
-            $real_properties->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $real_properties->saln_id = $saln->id;
+            $real_properties->compliance_for = $saln->compliance_for;
             $real_properties->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -247,14 +273,7 @@ class SalnController extends Controller
     {
         try {
             $query = RealProperties::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -303,7 +322,12 @@ class SalnController extends Controller
             $personal_properties->gadget = $request->gadget;
             $personal_properties->various_years = $request->various_years;
             $personal_properties->acquisition_cost = $request->acquisition_cost;
-            $personal_properties->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $personal_properties->saln_id = $saln->id;
+            $personal_properties->compliance_for = $saln->compliance_for;
             $personal_properties->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -315,14 +339,7 @@ class SalnController extends Controller
     {
         try {
             $query = PersonalProperties::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -371,7 +388,12 @@ class SalnController extends Controller
             $liabilities->nature = $request->nature;
             $liabilities->creditors_name = $request->creditors_name;
             $liabilities->outstanding_balance = $request->outstanding_balance;
-            $liabilities->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $liabilities->saln_id = $saln->id;
+            $liabilities->compliance_for = $saln->compliance_for;
             $liabilities->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -383,14 +405,7 @@ class SalnController extends Controller
     {
         try {
             $query = Liabilities::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -441,7 +456,12 @@ class SalnController extends Controller
             $business_interest->address = $request->address;
             $business_interest->nature = $request->nature;
             $business_interest->date_acquisition = $request->date_acquisition;
-            $business_interest->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $business_interest->saln_id = $saln->id;
+            $business_interest->compliance_for = $saln->compliance_for;
             $business_interest->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -453,14 +473,7 @@ class SalnController extends Controller
     {
         try {
             $query = BusinessInterest::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $result = $query->get();
             return response(['code' => 200, 'results' => $result]);
         } catch (\Exception $exception) {
@@ -511,7 +524,12 @@ class SalnController extends Controller
             $government_relative->relationship = $request->relationship;
             $government_relative->position = $request->position;
             $government_relative->agency = $request->agency;
-            $government_relative->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $government_relative->saln_id = $saln->id;
+            $government_relative->compliance_for = $saln->compliance_for;
             $government_relative->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -523,14 +541,7 @@ class SalnController extends Controller
     {
         try {
             $query = GovernmentRelative::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $result = $query->get();
             return response(['code' => 200, 'results' => $result]);
         } catch (\Exception $exception) {
@@ -575,7 +586,12 @@ class SalnController extends Controller
             }
 
             $marriages->spouse = $request->spouse;
-            $marriages->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $marriages->saln_id = $saln->id;
+            $marriages->compliance_for = $saln->compliance_for;
             $marriages->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -587,14 +603,7 @@ class SalnController extends Controller
     {
         try {
             $query = Marriages::where('userid', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $result = $query->get();
             return response(['code' => 200, 'results' => $result]);
         } catch (\Exception $exception) {
@@ -652,7 +661,12 @@ class SalnController extends Controller
             $real_properties->acquisition_year = $request->acquisition_year;
             $real_properties->acquisition_mode = $request->acquisition_mode;
             $real_properties->acquisition_cost = $request->acquisition_cost;
-            $real_properties->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $real_properties->saln_id = $saln->id;
+            $real_properties->compliance_for = $saln->compliance_for;
             $real_properties->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -664,14 +678,7 @@ class SalnController extends Controller
     {
         try {
             $query = SpouseRealProperties::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -721,7 +728,12 @@ class SalnController extends Controller
             $personal_properties->gadget = $request->gadget;
             $personal_properties->various_years = $request->various_years;
             $personal_properties->acquisition_cost = $request->acquisition_cost;
-            $personal_properties->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $personal_properties->saln_id = $saln->id;
+            $personal_properties->compliance_for = $saln->compliance_for;
             $personal_properties->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -733,14 +745,7 @@ class SalnController extends Controller
     {
         try {
             $query = SpousePersonalProperties::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -790,7 +795,12 @@ class SalnController extends Controller
             $liabilities->nature = $request->nature;
             $liabilities->creditors_name = $request->creditors_name;
             $liabilities->outstanding_balance = $request->outstanding_balance;
-            $liabilities->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $liabilities->saln_id = $saln->id;
+            $liabilities->compliance_for = $saln->compliance_for;
             $liabilities->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -802,14 +812,7 @@ class SalnController extends Controller
     {
         try {
             $query = SpouseLiabilities::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $results = $query->get();
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -861,7 +864,12 @@ class SalnController extends Controller
             $business_interest->address = $request->address;
             $business_interest->nature = $request->nature;
             $business_interest->date_acquisition = $request->date_acquisition;
-            $business_interest->compliance_for = $request->compliance_for ?? date('Y-12-31');
+            $saln = $this->ownSaln($request->saln_id);
+            if (!$saln) {
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
+            }
+            $business_interest->saln_id = $saln->id;
+            $business_interest->compliance_for = $saln->compliance_for;
             $business_interest->save();
             return response(['code' => 200, 'message' => 'New item added']);
         } catch (\Exception $exception) {
@@ -873,14 +881,7 @@ class SalnController extends Controller
     {
         try {
             $query = SpouseBusinessInterest::where('user_id', Auth::id());
-            if ($request->has('compliance_for')) {
-                $complianceFor = $request->compliance_for;
-                if (strlen($complianceFor) > 4) {
-                    $query->where('compliance_for', $complianceFor);
-                } else {
-                    $query->whereYear('compliance_for', $complianceFor);
-                }
-            }
+            $query->where('saln_id', (int) $request->saln_id);
             $result = $query->get();
             return response(['code' => 200, 'results' => $result]);
         } catch (\Exception $exception) {
@@ -916,6 +917,7 @@ class SalnController extends Controller
             // requiring them here is safe and turns a raw SQL crash into a
             // clean, user-facing message instead.
             $validator = Validator::make($request->all(), [
+                'saln_id' => 'required|integer',
                 'compliance_for' => 'required|date',
                 'compliance_type' => 'required|in:Assumption of office,Annual Filing,Exit',
                 'filing_type' => 'required|in:Joint Filing,Separate Filing,Not Applicable',
@@ -929,49 +931,41 @@ class SalnController extends Controller
                 return response(['code' => 500, 'message' => $validator->errors()->first()]);
             }
 
-            $complianceDate = $request->compliance_for; // Full date (YYYY-MM-DD)
-            $complianceYear = date('Y', strtotime($complianceDate)); // Extract year for querying
-            $filingType = $request->filing_type;
-
-            // Update or create declarant record for this compliance year
-            $declarant = Declarant::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->first();
-
+            $declarant = $this->ownSaln($request->saln_id);
             if (!$declarant) {
-                $declarant = new Declarant;
-                $declarant->user_id = Auth::id();
+                return response(['code' => 500, 'message' => 'SALN record not found. Close the form and open it again.']);
             }
 
-            if ($request->has('declarant_position')) $declarant->position = $request->declarant_position;
-            if ($request->has('declarant_agency')) $declarant->agency = $request->declarant_agency;
-            if ($request->has('declarant_office')) $declarant->office = $request->declarant_office;
-            if ($request->has('declarant_government_id_issued')) $declarant->government_id_issued = $request->declarant_government_id_issued;
-            if ($request->has('declarant_government_id_no')) $declarant->government_id_no = $request->declarant_government_id_no;
+            $complianceDate = date('Y-m-d', strtotime($request->compliance_for));
+
+            $sameDate = Declarant::where('user_id', Auth::id())
+                ->where('compliance_for', $complianceDate)
+                ->where('id', '!=', $declarant->id)
+                ->exists();
+            if ($sameDate) {
+                return response(['code' => 500, 'message' => 'You already have another SALN as of '
+                    . date('F j, Y', strtotime($complianceDate)) . '. Choose a different date or edit that SALN instead.']);
+            }
+
+            $declarant->position = $request->declarant_position;
+            $declarant->agency = $request->declarant_agency;
+            $declarant->office = $request->declarant_office;
+            $declarant->government_id_issued = $request->declarant_government_id_issued;
+            $declarant->government_id_no = $request->declarant_government_id_no;
             if ($request->has('declarant_date_issued')) $declarant->date_issued = $request->declarant_date_issued;
-            
             $declarant->compliance_for = $complianceDate;
             $declarant->compliance_type = $request->compliance_type;
-            $declarant->filing_type = $filingType;
-            
+            $declarant->filing_type = $request->filing_type;
             $declarant->save();
 
-            // Update spouse record regardless of filing_type - filing_type governs
-            // whether the spouse's assets are aggregated into this SALN filing,
-            // not whether their basic profile/ID info gets saved. The Spouse tab
-            // is always visible/editable and the save confirmation dialog already
-            // promises "Spouse Profile & all Spouse data" will be saved, so
-            // gating this behind Joint Filing only silently discarded typed-in
-            // data (the reported bug).
-            $spouse = Spouse::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->first();
-
+            // Spouse profile/ID is saved regardless of filing_type - filing_type
+            // only decides whether the spouse's assets count in this SALN.
+            $spouse = Spouse::where('saln_id', $declarant->id)->orderByDesc('id')->first();
             if (!$spouse) {
                 $spouse = new Spouse;
                 $spouse->user_id = Auth::id();
+                $spouse->saln_id = $declarant->id;
             }
-
             $spouse->position = $request->spouse_position;
             $spouse->agency = $request->spouse_agency;
             $spouse->office = $request->spouse_office;
@@ -980,6 +974,10 @@ class SalnController extends Controller
             $spouse->date_issued = $request->spouse_date_issued;
             $spouse->compliance_for = $complianceDate;
             $spouse->save();
+
+            // compliance_for on the child rows is informational now (saln_id is
+            // the link) - keep it equal to the header's date.
+            $this->syncChildDates($declarant);
 
             // Spouse's name lives in family_backgrounds (shared with the general
             // Employee Profile module, not SALN-specific) - only touch the 3
@@ -998,63 +996,49 @@ class SalnController extends Controller
                 $familyBackground->save();
             }
 
-            $netWorthData = $this->calculateNetWorth(Auth::id(), $complianceYear, $filingType);
-
             return response([
-                'code' => 200, 
+                'code' => 200,
                 'message' => 'SALN compliance information updated',
-                'net_worth' => $netWorthData
+                'saln_id' => $declarant->id,
+                'net_worth' => $this->calculateNetWorth($declarant),
             ]);
         } catch (\Exception $exception) {
             return response(['code' => 500, 'message' => $exception->getMessage()]);
         }
     }
 
-    /**
-     * Calculate net worth for a specific year
-     */
-    private function calculateNetWorth($userId, $complianceYear, $filingType)
+    /** Set compliance_for on every child row of this SALN to the header's date. */
+    private function syncChildDates(Declarant $declarant)
     {
-        // Declarant Assets
-        $declarantRealProperties = RealProperties::where('user_id', $userId)
-            ->whereYear('compliance_for', $complianceYear)
-            ->sum('acquisition_cost');
-        
-        $declarantPersonalProperties = PersonalProperties::where('user_id', $userId)
-            ->whereYear('compliance_for', $complianceYear)
-            ->sum('acquisition_cost');
+        foreach (self::CHILD_MODELS as $modelClass) {
+            DB::table((new $modelClass)->getTable())
+                ->where('saln_id', $declarant->id)
+                ->update(['compliance_for' => $declarant->compliance_for]);
+        }
+    }
 
-        $declarantAssets = $declarantRealProperties + $declarantPersonalProperties;
+    /**
+     * Assets, liabilities and net worth of one SALN (spouse items only count
+     * for Joint Filing).
+     */
+    private function calculateNetWorth(Declarant $declarant)
+    {
+        $salnId = $declarant->id;
 
-        // Declarant Liabilities
-        $declarantLiabilities = Liabilities::where('user_id', $userId)
-            ->whereYear('compliance_for', $complianceYear)
-            ->sum('outstanding_balance');
+        $declarantAssets = RealProperties::where('saln_id', $salnId)->sum('acquisition_cost')
+            + PersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+        $declarantLiabilities = Liabilities::where('saln_id', $salnId)->sum('outstanding_balance');
 
-        // Spouse Assets (if joint filing)
         $spouseAssets = 0;
         $spouseLiabilities = 0;
-        
-        if ($filingType === 'Joint Filing') {
-            $spouseRealProperties = SpouseRealProperties::where('user_id', $userId)
-                ->whereYear('compliance_for', $complianceYear)
-                ->sum('acquisition_cost');
-            
-            $spousePersonalProperties = SpousePersonalProperties::where('user_id', $userId)
-                ->whereYear('compliance_for', $complianceYear)
-                ->sum('acquisition_cost');
-
-            $spouseAssets = $spouseRealProperties + $spousePersonalProperties;
-
-            $spouseLiabilities = SpouseLiabilities::where('user_id', $userId)
-                ->whereYear('compliance_for', $complianceYear)
-                ->sum('outstanding_balance');
+        if ($declarant->filing_type === 'Joint Filing') {
+            $spouseAssets = SpouseRealProperties::where('saln_id', $salnId)->sum('acquisition_cost')
+                + SpousePersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+            $spouseLiabilities = SpouseLiabilities::where('saln_id', $salnId)->sum('outstanding_balance');
         }
 
-        // Combined totals
         $totalAssets = $declarantAssets + $spouseAssets;
         $totalLiabilities = $declarantLiabilities + $spouseLiabilities;
-        $netWorth = $totalAssets - $totalLiabilities;
 
         return [
             'declarant_assets' => $declarantAssets,
@@ -1063,97 +1047,71 @@ class SalnController extends Controller
             'spouse_liabilities' => $spouseLiabilities,
             'total_assets' => $totalAssets,
             'total_liabilities' => $totalLiabilities,
-            'net_worth' => $netWorth,
+            'net_worth' => $totalAssets - $totalLiabilities,
             'spouse_net_worth' => $spouseAssets - $spouseLiabilities
         ];
     }
 
     /**
-     * Get all SALN compliance years for the authenticated user
+     * All SALN records of the authenticated user (one card per saln_declarant row)
      */
     public function getSalnYears()
     {
         try {
-            $years = Declarant::where('user_id', Auth::id())
+            $records = Declarant::where('user_id', Auth::id())
                 ->whereNotNull('compliance_for')
                 ->orderBy('compliance_for', 'desc')
-                ->get(['id', 'compliance_for', 'filing_type', 'created_at']);
+                ->orderBy('id', 'desc')
+                ->get(['id', 'compliance_for', 'compliance_type', 'filing_type', 'created_at']);
 
-            // Calculate totals and year on-the-fly
-            $years->transform(function ($item) {
-                $compYear = date('Y', strtotime($item->compliance_for));
-                $item->year = $compYear;
-                
-                $netWorthData = $this->calculateNetWorth(Auth::id(), $compYear, $item->filing_type);
-                
+            $records->transform(function ($item) {
+                $item->year = date('Y', strtotime($item->compliance_for));
+
+                $netWorthData = $this->calculateNetWorth($item);
                 $item->total_assets = $netWorthData['total_assets'];
                 $item->total_liabilities = $netWorthData['total_liabilities'];
                 $item->net_worth = $netWorthData['net_worth'];
-                
+
                 return $item;
             });
 
-            return response(['code' => 200, 'results' => $years]);
+            return response(['code' => 200, 'results' => $records]);
         } catch (\Exception $exception) {
             return response(['code' => 500, 'message' => $exception->getMessage()]);
         }
     }
 
     /**
-     * Get SALN data for a specific year
+     * One SALN (by saln_id) with all of its items
      */
     public function getSalnByYear(Request $request)
     {
         try {
-            $complianceYear = $request->compliance_for;
-            
-            $declarant = Declarant::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->first();
-
+            $declarant = $this->ownSaln($request->saln_id);
             if (!$declarant) {
-                return response(['code' => 404, 'message' => 'No SALN found for this year']);
+                return response(['code' => 404, 'message' => 'SALN record not found']);
             }
 
-            $data = [
-                'declarant' => $declarant,
-                'spouse' => Spouse::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->first(),
-                'children' => SalnChildren::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'real_properties' => RealProperties::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'personal_properties' => PersonalProperties::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'liabilities' => Liabilities::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'business_interests' => BusinessInterest::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'government_relatives' => GovernmentRelative::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'marriages' => Marriages::where('userid', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'spouse_real_properties' => SpouseRealProperties::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'spouse_personal_properties' => SpousePersonalProperties::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'spouse_liabilities' => SpouseLiabilities::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
-                'spouse_business_interests' => SpouseBusinessInterest::where('user_id', Auth::id())
-                    ->whereYear('compliance_for', $complianceYear)
-                    ->get(),
+            $salnId = $declarant->id;
+            $data = ['declarant' => $declarant];
+            $keys = [
+                'spouse' => Spouse::class,
+                'children' => SalnChildren::class,
+                'real_properties' => RealProperties::class,
+                'personal_properties' => PersonalProperties::class,
+                'liabilities' => Liabilities::class,
+                'business_interests' => BusinessInterest::class,
+                'government_relatives' => GovernmentRelative::class,
+                'marriages' => Marriages::class,
+                'spouse_real_properties' => SpouseRealProperties::class,
+                'spouse_personal_properties' => SpousePersonalProperties::class,
+                'spouse_liabilities' => SpouseLiabilities::class,
+                'spouse_business_interests' => SpouseBusinessInterest::class,
             ];
+            foreach ($keys as $key => $modelClass) {
+                $query = $modelClass::where('saln_id', $salnId);
+                $data[$key] = $key === 'spouse' ? $query->orderByDesc('id')->first() : $query->get();
+            }
 
             return response(['code' => 200, 'results' => $data]);
         } catch (\Exception $exception) {
@@ -1162,23 +1120,22 @@ class SalnController extends Controller
     }
 
     /**
-     * Generate SALN Report PDF for a specific year
+     * Generate SALN Report PDF for one SALN (saln_id)
      */
     public function generateYearlySalnReport(Request $request)
     {
         try {
-            $complianceYear = $request->compliance_for;
-            
-            // Get all SALN data for the specific year
-            $salnData = $this->getSalnDataForReport($complianceYear);
-            
-            if (!$salnData) {
-                return response(['code' => 404, 'message' => 'No SALN found for year ' . $complianceYear]);
+            $declarant = $this->ownSaln($request->saln_id);
+            if (!$declarant) {
+                return response(['code' => 404, 'message' => 'SALN record not found']);
             }
+
+            $salnData = $this->getSalnDataForReport($declarant);
+            $complianceYear = date('Y', strtotime($declarant->compliance_for));
 
             // Generate PDF using the existing blade template
             $pdf = \PDF::loadView('pdf.saln', $salnData);
-            
+
             return $pdf->download('SALN_' . $complianceYear . '_' . Auth::user()->fname . '_' . Auth::user()->lname . '.pdf');
         } catch (\Exception $exception) {
             return response(['code' => 500, 'message' => $exception->getMessage()]);
@@ -1188,26 +1145,16 @@ class SalnController extends Controller
     /**
      * Get formatted SALN data for report generation
      */
-    private function getSalnDataForReport($complianceYear)
+    private function getSalnDataForReport(Declarant $declarantData)
     {
-        $declarantData = Declarant::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->first();
-
-        if (!$declarantData) {
-            return null;
-        }
-
+        $salnId = $declarantData->id;
         $user = Auth::user();
-        $spouseData = Spouse::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->first();
+        $spouseData = Spouse::where('saln_id', $salnId)->orderByDesc('id')->first();
 
         $familyBg = FamilyBackground::where('user_id', Auth::id())->first();
 
         // Gather all related data
-        $children = SalnChildren::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
+        $children = SalnChildren::where('saln_id', $salnId)
             ->get()
             ->map(function($child) {
                 return [
@@ -1217,25 +1164,11 @@ class SalnController extends Controller
                 ];
             });
 
-        $realProperties = RealProperties::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->get()->toArray();
-
-        $personalProperties = PersonalProperties::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->get()->toArray();
-
-        $liabilities = Liabilities::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->get()->toArray();
-
-        $businessInterests = BusinessInterest::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->get()->toArray();
-
-        $governmentRelatives = GovernmentRelative::where('user_id', Auth::id())
-            ->whereYear('compliance_for', $complianceYear)
-            ->get()->toArray();
+        $realProperties = RealProperties::where('saln_id', $salnId)->get()->toArray();
+        $personalProperties = PersonalProperties::where('saln_id', $salnId)->get()->toArray();
+        $liabilities = Liabilities::where('saln_id', $salnId)->get()->toArray();
+        $businessInterests = BusinessInterest::where('saln_id', $salnId)->get()->toArray();
+        $governmentRelatives = GovernmentRelative::where('saln_id', $salnId)->get()->toArray();
 
         // Calculate totals
         $realPropertiesSubtotal = array_sum(array_column($realProperties, 'acquisition_cost'));
@@ -1244,17 +1177,9 @@ class SalnController extends Controller
 
         // If joint filing, include spouse assets
         if ($declarantData->filing_type === 'Joint Filing') {
-            $spouseRealProperties = SpouseRealProperties::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->get()->toArray();
-            
-            $spousePersonalProperties = SpousePersonalProperties::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->get()->toArray();
-            
-            $spouseLiabilities = SpouseLiabilities::where('user_id', Auth::id())
-                ->whereYear('compliance_for', $complianceYear)
-                ->get()->toArray();
+            $spouseRealProperties = SpouseRealProperties::where('saln_id', $salnId)->get()->toArray();
+            $spousePersonalProperties = SpousePersonalProperties::where('saln_id', $salnId)->get()->toArray();
+            $spouseLiabilities = SpouseLiabilities::where('saln_id', $salnId)->get()->toArray();
 
             $realPropertiesSubtotal += array_sum(array_column($spouseRealProperties, 'acquisition_cost'));
             $personalPropertiesSubtotal += array_sum(array_column($spousePersonalProperties, 'acquisition_cost'));
@@ -1313,60 +1238,24 @@ class SalnController extends Controller
     }
 
     /**
-     * Delete SALN record for a specific year
-     * This will remove all related data (properties, liabilities, children, etc.)
+     * Delete one SALN (saln_id) and every row linked to it
      */
     public function deleteSalnRecord(Request $request)
     {
         try {
-            $request->validate([
-                'compliance_for' => 'required|date'
-            ]);
-
-            $complianceDate = $request->compliance_for;
-            $userId = Auth::id();
-
-            // Check if the SALN record exists and belongs to the user
-            $declarant = Declarant::where('user_id', $userId)
-                ->where('compliance_for', $complianceDate)
-                ->first();
-
+            $declarant = $this->ownSaln($request->saln_id);
             if (!$declarant) {
-                return response(['code' => 404, 'message' => 'SALN record not found for date ' . $complianceDate]);
+                return response(['code' => 404, 'message' => 'SALN record not found.']);
             }
 
-            // Delete all related records for this specific compliance date.
-            // Wrapped in a transaction for when these tables are InnoDB - all
-            // SALN tables are currently MyISAM, which silently ignores
-            // transactions (no real rollback-on-failure today), but this
-            // keeps the code correct for whenever that changes.
-            DB::transaction(function () use ($complianceDate, $userId, $declarant) {
-                $tables = [
-                    RealProperties::class,
-                    PersonalProperties::class,
-                    Liabilities::class,
-                    BusinessInterest::class,
-                    GovernmentRelative::class,
-                    SalnChildren::class,
-                    Marriages::class,
-                    Spouse::class,
-                    SpouseRealProperties::class,
-                    SpousePersonalProperties::class,
-                    SpouseLiabilities::class,
-                    SpouseBusinessInterest::class,
-                ];
-
-                foreach ($tables as $model) {
-                    $query = $model::where('compliance_for', $complianceDate);
-                    if ($model === Marriages::class) {
-                        $query->where('userid', $userId);
-                    } else {
-                        $query->where('user_id', $userId);
-                    }
-                    $query->delete();
+            // All SALN tables are MyISAM today (no real rollback); the
+            // transaction keeps this correct once they move to InnoDB.
+            DB::transaction(function () use ($declarant) {
+                foreach (self::CHILD_MODELS as $modelClass) {
+                    DB::table((new $modelClass)->getTable())
+                        ->where('saln_id', $declarant->id)
+                        ->delete();
                 }
-
-                // Finally delete the declarant record
                 $declarant->delete();
             });
 
@@ -1377,7 +1266,8 @@ class SalnController extends Controller
     }
 
     /**
-     * Clone data from the latest SALN to a new date
+     * Start a new SALN: creates its saln_declarant row (the id every item is
+     * saved under) and copies the items of the user's latest earlier SALN.
      */
     public function cloneLatestSalnData(Request $request)
     {
@@ -1386,86 +1276,60 @@ class SalnController extends Controller
                 'target_date' => 'required|date'
             ]);
 
-            $targetDate = $request->target_date;
+            $targetDate = date('Y-m-d', strtotime($request->target_date));
             $userId = Auth::id();
 
-            // Find latest SALN (most recent before the target date)
+            // Latest SALN before the target date to copy from
             $latest = Declarant::where('user_id', $userId)
                 ->where('compliance_for', '<', $targetDate)
                 ->orderBy('compliance_for', 'desc')
+                ->orderBy('id', 'desc')
                 ->first();
 
-            if (!$latest) {
-                return response(['code' => 404, 'message' => 'No previous SALN records to clone from.']);
-            }
+            $declarant = DB::transaction(function () use ($latest, $targetDate, $userId) {
+                $declarant = new Declarant;
+                $declarant->user_id = $userId;
+                $declarant->compliance_for = $targetDate;
+                // NOT NULL columns - the real values are sent on Save & Finalize
+                $declarant->position = $latest->position ?? '';
+                $declarant->agency = $latest->agency ?? '';
+                $declarant->office = $latest->office ?? '';
+                $declarant->government_id_issued = $latest->government_id_issued ?? '';
+                $declarant->government_id_no = $latest->government_id_no ?? '';
+                $declarant->date_issued = $latest->date_issued ?? null;
+                $declarant->filing_type = $latest->filing_type ?? 'Not Applicable';
+                $declarant->save();
 
-            $sourceDate = $latest->compliance_for;
+                if ($latest) {
+                    foreach (self::CHILD_MODELS as $modelClass) {
+                        if ($modelClass === Spouse::class) {
+                            continue; // spouse profile is pre-filled in the form, saved on finalize
+                        }
+                        foreach ($modelClass::where('saln_id', $latest->id)->get() as $record) {
+                            $newRecord = $record->replicate();
+                            $newRecord->saln_id = $declarant->id;
+                            $newRecord->compliance_for = $targetDate;
+                            $newRecord->save();
+                        }
+                    }
+                }
 
-        // Define models to clone automatically (list items)
-        $models = [
-            SalnChildren::class,
-            RealProperties::class,
-            PersonalProperties::class,
-            Liabilities::class,
-            BusinessInterest::class,
-            GovernmentRelative::class,
-            Marriages::class,
-            SpouseRealProperties::class,
-            SpousePersonalProperties::class,
-            SpouseLiabilities::class,
-            SpouseBusinessInterest::class,
-        ];
+                return $declarant;
+            });
 
-        DB::beginTransaction();
-
-        foreach ($models as $modelClass) {
-            // Check if target already has data for this model to avoid duplicates
-            $existsQuery = $modelClass::where('compliance_for', $targetDate);
-            if ($modelClass === Marriages::class) {
-                $existsQuery->where('userid', $userId);
-            } else {
-                $existsQuery->where('user_id', $userId);
-            }
-            
-            if ($existsQuery->exists()) {
-                continue;
-            }
-
-            // Get source records
-            $sourceQuery = $modelClass::where('compliance_for', $sourceDate);
-            if ($modelClass === Marriages::class) {
-                $sourceQuery->where('userid', $userId);
-            } else {
-                $sourceQuery->where('user_id', $userId);
-            }
-            
-            $records = $sourceQuery->get();
-
-            foreach ($records as $record) {
-                $newRecord = $record->replicate();
-                $newRecord->compliance_for = $targetDate;
-                $newRecord->save();
-            }
+            return response([
+                'code' => 200,
+                'saln_id' => $declarant->id,
+                'cloned_from' => $latest ? $latest->compliance_for : null,
+                'message' => $latest
+                    ? 'SALN data pre-filled from ' . date('M d, Y', strtotime($latest->compliance_for))
+                    : 'New SALN started',
+                'declarant' => $latest,
+                'spouse' => $latest ? Spouse::where('saln_id', $latest->id)->orderByDesc('id')->first() : null,
+                'family_background' => FamilyBackground::where('user_id', $userId)->first(),
+            ]);
+        } catch (\Exception $exception) {
+            return response(['code' => 500, 'message' => $exception->getMessage()]);
         }
-
-        // Instead of cloning Declarant and Spouse (which would create the history record),
-        // we just fetch them to return the values for the frontend to populate.
-        $declarant = Declarant::where('user_id', $userId)->where('compliance_for', $sourceDate)->first();
-        $spouse = Spouse::where('user_id', $userId)->where('compliance_for', $sourceDate)->first();
-        $familyBackground = FamilyBackground::where('user_id', $userId)->first();
-
-        DB::commit();
-
-        return response([
-            'code' => 200, 
-            'message' => 'SALN data pre-filled from ' . date('M d, Y', strtotime($sourceDate)),
-            'declarant' => $declarant,
-            'spouse' => $spouse,
-            'family_background' => $familyBackground
-        ]);
-    } catch (\Exception $exception) {
-        DB::rollBack();
-        return response(['code' => 500, 'message' => $exception->getMessage()]);
     }
-}
 }

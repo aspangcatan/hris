@@ -15,6 +15,12 @@
 
     let currentEditingYear = null;
 
+    // saln_declarant.id of the SALN open in the form - every item is saved and
+    // loaded by this id (the as-of date is just a field of the SALN).
+    let currentSalnId = null;
+    let currentSalnIsNew = false;   // created by "Create New SALN" in this session
+    let currentSalnSaved = false;   // Save & Finalize succeeded
+
     let children_id = 0;
     let marriages_id = 0;
     let government_relative_id = 0;
@@ -79,8 +85,36 @@
             loadSalnRecords();
         });
 
-        $("#as_of_month, #as_of_day, #as_of_year").change(function() {
-            reloadAllSalnSections(getComplianceDate());
+        // Closing a SALN that was created here but never saved: keep it or discard it
+        $('#saln_form_modal').on('hidden.bs.modal', function (e) {
+            if (e.target !== this) return;
+            const salnId = currentSalnId;
+            const unsavedNew = currentSalnIsNew && !currentSalnSaved;
+            currentSalnId = null;
+            currentSalnIsNew = false;
+            currentSalnSaved = false;
+            if (!unsavedNew || !salnId) {
+                loadSalnRecords();
+                return;
+            }
+            Swal.fire({
+                title: 'Keep this new SALN?',
+                text: 'You closed the form without saving. Keep it as a draft in your list, or discard it and everything you added to it?',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Keep draft',
+                cancelButtonText: 'Discard',
+                confirmButtonColor: 'var(--primary)',
+                cancelButtonColor: '#d33',
+                reverseButtons: true,
+                allowOutsideClick: false
+            }).then(result => {
+                if (result.isConfirmed) {
+                    loadSalnRecords();
+                    return;
+                }
+                deleteSalnRequest(salnId).finally(loadSalnRecords);
+            });
         });
 
         // Open Create New SALN modal
@@ -113,9 +147,19 @@
             .then(res => res.json())
             .then(data => {
                 btn.prop('disabled', false).html(originalText);
-                if (data.code == 200) {
+                if (data.code != 200 || !data.saln_id) {
+                    toastr.error(data.message || 'Could not start a new SALN', 'Error');
+                    return;
+                }
+
+                // The new SALN's id - every item added in the form is saved under it
+                currentSalnId = data.saln_id;
+                currentSalnIsNew = true;
+                currentSalnSaved = false;
+
+                if (data.cloned_from) {
                     toastr.info(data.message, "Pre-filled");
-                    
+
                     // Manually populate Declarant info
                     if (data.declarant) {
                         $("#declarant_position").val(data.declarant.position);
@@ -146,15 +190,16 @@
                 saln_form_modal.show();
                 $("#saln_loader_overlay").show();
                 
-                // Reload section lists (cloned sub-items), but skip declarant/spouse fetches as we already pre-filled them
-                reloadAllSalnSections(getComplianceDate(), true).finally(() => {
+                // Reload section lists (cloned sub-items); skip declarant/spouse
+                // when they were pre-filled from the previous SALN
+                reloadAllSalnSections(null, !!data.declarant).finally(() => {
                     $("#saln_loader_overlay").hide();
                 });
             })
             .catch(err => {
                 console.log(err);
                 btn.prop('disabled', false).html(originalText);
-                saln_form_modal.show();
+                toastr.error('Could not start a new SALN', 'Error');
             });
         });
 
@@ -225,6 +270,7 @@
 
             window.open(
                 '{{ route('printSaln') }}?id=0&print_date=' + date + '&filing_type=' + filing_type +
+                '&saln_id=' + currentSalnId +
                 '&compliance_for=' + compliance_for +
                 '&compliance_type=' + encodeURIComponent(compliance_type) +
                 '&business_interest=' + business_interest_checkbox +
@@ -250,6 +296,7 @@
             const date_acquisition = $("#business_date_acquisition").val().trim().toUpperCase();
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: business_interest_id,
                 enterprise: business_enterprise,
@@ -289,6 +336,7 @@
             const date_acquisition = $("#spouse_business_date_acquisition").val().trim().toUpperCase();
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: spouse_business_interest_id,
                 enterprise: business_enterprise,
@@ -335,6 +383,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: children_id,
                 name: name,
@@ -415,6 +464,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: real_properties_id,
                 description: description,
@@ -502,6 +552,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: spouse_real_properties_id,
                 description: description,
@@ -559,6 +610,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: personal_properties_id,
                 gadget: gadget,
@@ -610,6 +662,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: spouse_personal_properties_id,
                 gadget: gadget,
@@ -661,6 +714,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: liabilities_id,
                 nature: nature,
@@ -712,6 +766,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: spouse_liabilities_id,
                 nature: nature,
@@ -770,6 +825,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: government_relative_id,
                 name: name,
@@ -810,6 +866,7 @@
             }
 
             const params = {
+                saln_id: currentSalnId,
                 compliance_for: getComplianceDate(),
                 id: marriages_id,
                 spouse: spouse_name,
@@ -919,6 +976,7 @@
                     btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-2"></span>Processing...');
 
                     const params = {
+                        saln_id: currentSalnId,
                         compliance_for: complianceDate,
                         compliance_type: complianceType,
                         filing_type: filingType,
@@ -960,8 +1018,8 @@
                                 icon: 'success',
                                 confirmButtonColor: 'var(--primary)'
                             }).then(() => {
-                                saln_form_modal.hide();
-                                loadSalnRecords();
+                                currentSalnSaved = true;
+                                saln_form_modal.hide(); // hidden handler reloads the list
                             });
                         } else {
                             toastr.error(data.message || "Failed to finalize SALN", "Error");
@@ -978,8 +1036,7 @@
     });
 
     function getDeclarant(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getDeclarant') }}?compliance_for=' + year, {
+        return fetch('{{ route('getDeclarant') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1007,8 +1064,7 @@
     }
 
     function getDeclarantSpouse(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getDeclarantSpouse') }}?compliance_for=' + year, {
+        return fetch('{{ route('getDeclarantSpouse') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1036,8 +1092,7 @@
     }
 
     function getChildren(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getChildren') }}?compliance_for=' + year, {
+        return fetch('{{ route('getChildren') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1055,8 +1110,7 @@
     }
 
     function getRealProperties(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getRealProperties') }}?compliance_for=' + year, {
+        return fetch('{{ route('getRealProperties') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1074,8 +1128,7 @@
     }
 
     function getPersonalProperties(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getPersonalProperties') }}?compliance_for=' + year, {
+        return fetch('{{ route('getPersonalProperties') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1093,8 +1146,7 @@
     }
 
     function getLiabilities(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getLiabilities') }}?compliance_for=' + year, {
+        return fetch('{{ route('getLiabilities') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1113,8 +1165,7 @@
     }
 
     function getBusinessInterest(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getBusinessInterest') }}?compliance_for=' + year, {
+        return fetch('{{ route('getBusinessInterest') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1132,8 +1183,7 @@
     }
 
     function getGovernmentRelative(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getGovernmentRelative') }}?compliance_for=' + year, {
+        return fetch('{{ route('getGovernmentRelative') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1151,8 +1201,7 @@
     }
 
     function getMarriages(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getMarriages') }}?compliance_for=' + year, {
+        return fetch('{{ route('getMarriages') }}?saln_id=' + currentSalnId, {
             method: "GET"
         })
             .then(res => res.json())
@@ -1686,10 +1735,10 @@
                             </div>
                             <div class="col-auto">
                                 <div class="d-flex gap-2">
-                                    <button class="btn btn-action btn-edit" onclick="openSalnForEditing('${complianceDate}')" title="Edit Record">
+                                    <button class="btn btn-action btn-edit" onclick="openSalnForEditing(${record.id})" title="Edit Record">
                                         <i class="bi bi-pencil-square"></i>
                                     </button>
-                                    <button class="btn btn-action btn-delete" onclick="deleteSalnYear('${complianceDate}')" title="Delete Record">
+                                    <button class="btn btn-action btn-delete" onclick="deleteSalnYear(${record.id}, '${formattedDate}')" title="Delete Record">
                                         <i class="bi bi-trash"></i>
                                     </button>
                                 </div>
@@ -1711,24 +1760,29 @@
             });
     }
 
-    function openSalnForEditing(complianceDate) {
+    function openSalnForEditing(salnId) {
+        currentSalnId = salnId;
+        currentSalnIsNew = false;
+        currentSalnSaved = false;
+
         $("#salnFormModalLabel").text('Edit SALN');
         saln_form_modal.show();
         $("#saln_loader_overlay").show();
 
-        // Fetch full SALN data for this specific date to populate the As Of date fields
-        fetch('{{ route('getSalnByYear') }}?compliance_for=' + complianceDate, { method: "GET" })
+        // Fetch this SALN to populate the As Of date and filing fields
+        fetch('{{ route('getSalnByYear') }}?saln_id=' + salnId, { method: "GET" })
             .then(res => res.json())
             .then(data => {
                 if (data.code == 200 && data.results && data.results.declarant) {
                     const compDate = data.results.declarant.compliance_for;
                     if (compDate) {
-                        const dt = new Date(compDate);
+                        // YYYY-MM-DD read as parts (new Date() would apply a timezone)
+                        const [y, m, d] = String(compDate).substring(0, 10).split('-').map(Number);
                         const monthNames = ['January', 'February', 'March', 'April', 'May', 'June',
                             'July', 'August', 'September', 'October', 'November', 'December'];
-                        $("#as_of_month").val(monthNames[dt.getMonth()]);
-                        $("#as_of_day").val(dt.getDate());
-                        $("#as_of_year").val(dt.getFullYear());
+                        $("#as_of_month").val(monthNames[m - 1]);
+                        $("#as_of_day").val(d);
+                        $("#as_of_year").val(y);
                     }
                     if (data.results.declarant.filing_type) {
                         $("input[name='filing_type'][value='" + data.results.declarant.filing_type + "']").prop('checked', true);
@@ -1737,12 +1791,13 @@
                         $("input[name='compliance_for'][value='" + data.results.declarant.compliance_type + "']").prop('checked', true);
                     }
                     
-                    // After setting the as_of date fields, reload all dependent collections
-                    reloadAllSalnSections(complianceDate).finally(() => {
+                    updateFooterStatusDisplay();
+                    reloadAllSalnSections().finally(() => {
                         $("#saln_loader_overlay").hide();
                     });
                 } else {
                     $("#saln_loader_overlay").hide();
+                    toastr.error(data.message || 'SALN record not found', 'Error');
                 }
             })
             .catch(() => {
@@ -1750,6 +1805,7 @@
             });
     }
 
+    // Loads every section of the SALN in currentSalnId (dateOrYear is unused, kept for old callers)
     function reloadAllSalnSections(dateOrYear, skipDeclarant = false) {
         const promises = [];
         if (!skipDeclarant) {
@@ -1771,34 +1827,42 @@
         return Promise.all(promises);
     }
 
-    function deleteSalnYear(complianceDate) {
+    function deleteSalnRequest(salnId) {
+        return fetch('{{ route('deleteSalnRecord') }}', {
+            method: "DELETE",
+            headers: {
+                "Content-Type": "application/json",
+                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+            },
+            body: JSON.stringify({ saln_id: salnId })
+        })
+        .then(res => res.json())
+        .then(data => {
+            if (data.code != 200) {
+                toastr.error(data.message || "Failed to delete SALN record", "Ooops");
+                return false;
+            }
+            return true;
+        })
+        .catch(err => {
+            console.log(err);
+            toastr.error("Failed to delete SALN record", "Error");
+            return false;
+        });
+    }
+
+    function deleteSalnYear(salnId, label) {
         if (confirm("Are you sure you want to delete this SALN record? This action cannot be undone.")) {
-            fetch('{{ route('deleteSalnRecord') }}', {
-                method: "DELETE",
-                headers: {
-                    "Content-Type": "application/json",
-                    'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
-                },
-                body: JSON.stringify({ compliance_for: complianceDate })
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.code == 500) {
-                    toastr.error(data.message, "Ooops");
-                    return;
-                }
-                toastr.success("SALN record for year " + year + " has been deleted.", "Deleted");
+            deleteSalnRequest(salnId).then(ok => {
+                if (!ok) return;
+                toastr.success("SALN record as of " + (label || '') + " has been deleted.", "Deleted");
                 loadSalnRecords();
-            }).catch(err => {
-                console.log(err);
-                toastr.error("Failed to delete SALN record", "Error");
             });
         }
     }
 
     function getSpouseRealProperties(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getSpouseRealProperties') }}?compliance_for=' + year, { method: "GET" })
+        return fetch('{{ route('getSpouseRealProperties') }}?saln_id=' + currentSalnId, { method: "GET" })
             .then(res => res.json())
             .then(data => {
                 if (data.code == 500) return;
@@ -1808,8 +1872,7 @@
     }
 
     function getSpousePersonalProperties(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getSpousePersonalProperties') }}?compliance_for=' + year, { method: "GET" })
+        return fetch('{{ route('getSpousePersonalProperties') }}?saln_id=' + currentSalnId, { method: "GET" })
             .then(res => res.json())
             .then(data => {
                 if (data.code == 500) return;
@@ -1819,8 +1882,7 @@
     }
 
     function getSpouseLiabilities(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getSpouseLiabilities') }}?compliance_for=' + year, { method: "GET" })
+        return fetch('{{ route('getSpouseLiabilities') }}?saln_id=' + currentSalnId, { method: "GET" })
             .then(res => res.json())
             .then(data => {
                 if (data.code == 500) return;
@@ -1830,8 +1892,7 @@
     }
 
     function getSpouseBusinessInterest(year) {
-        if (!year) year = getComplianceDate();
-        return fetch('{{ route('getSpouseBusinessInterest') }}?compliance_for=' + year, { method: "GET" })
+        return fetch('{{ route('getSpouseBusinessInterest') }}?saln_id=' + currentSalnId, { method: "GET" })
             .then(res => res.json())
             .then(data => {
                 if (data.code == 500) return;
@@ -2030,7 +2091,7 @@
     function salnConfirmInline(btn, cfgKey, rowId) {
         const cfg  = SALN_INLINE_CFG[cfgKey];
         const $row = $(btn).closest('tr');
-        const params = { compliance_for: getComplianceDate(), id: rowId };
+        const params = { saln_id: currentSalnId, compliance_for: getComplianceDate(), id: rowId };
 
         let valid = true;
         $row.find('input[data-key]').each(function () {

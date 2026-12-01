@@ -463,15 +463,20 @@
 
     // Duration cell: day-based types (Wellness, SPL...) show "1 day" / "Half day", others hours.
     function formatLeaveDuration(d) {
+        // The Schedule the filer chose for the date (Regular / Compressed) is always shown, so
+        // approvers can compare it with the Work Schedule column.
+        const schedule = d.is_compressed
+            ? `<span class="badge rounded-pill bg-warning text-dark">Compressed</span>`
+            : `<span class="badge rounded-pill bg-light text-dark border">Regular</span>`;
         if (d.deduction_unit === 'days') {
             const day = Number(d.duration) >= 8 ? '1 day' : 'Half day';
-            return d.is_compressed ? `${day}<div class="small text-muted">Compressed (${d.duration} hrs)</div>` : day;
+            return `${day}<div class="mt-1">${schedule}</div>`;
         }
         if (d.is_compressed) {
-            const day = Number(d.duration) >= 10 ? '1 day' : 'Half day';
-            return `${d.duration} hrs<div class="small text-muted">Compressed (${day})</div>`;
+            const day = Number(d.duration) >= 10 ? 'whole day' : 'half day';
+            return `${d.duration} hrs<div class="small text-muted">${day}</div><div class="mt-1">${schedule}</div>`;
         }
-        return `${d.duration} hrs`;
+        return `${d.duration} hrs<div class="mt-1">${schedule}</div>`;
     }
 
     // "Work Schedule" cell of the Dates Applied table: the employee's plotted schedule on that

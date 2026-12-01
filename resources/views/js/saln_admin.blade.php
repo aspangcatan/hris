@@ -91,7 +91,7 @@
                                         <div class="mt-1">
                                             ${hasSaln ? 
                                                 `<span class="badge bg-light text-dark border border-secondary-subtle px-2 py-1 cursor-pointer" 
-                                                    onclick="promptUpdateFilingType(${emp.id}, '${year}', '${emp.filing_type}')"
+                                                    onclick="promptUpdateFilingType(${emp.id}, ${emp.declarant_id}, '${year}', '${emp.filing_type}')"
                                                     title="Click to update filing type">
                                                     ${emp.filing_type || 'N/A'} <i class="bi bi-pencil-fill ms-1 small opacity-50"></i>
                                                 </span>` : 
@@ -196,7 +196,7 @@
                             </div>
                             <div class="text-end">
                                 <div class="fw-bold text-dark mb-1">₱${netWorth}</div>
-                                <button class="btn btn-sm btn-light text-success border-success-subtle" onclick="viewSalnDetail('${record.compliance_for}', ${userId}, '${record.filing_type}')">
+                                <button class="btn btn-sm btn-light text-success border-success-subtle" onclick="viewSalnDetail('${record.compliance_for}', ${userId}, '${record.filing_type}', ${record.id})">
                                     <i class="bi bi-printer me-1"></i>Print View
                                 </button>
                             </div>
@@ -220,7 +220,7 @@
     // This function will handle viewing the full SALN details
     // We'll reuse the SALN form but set things to potentially readonly if needed
     // However, for now we just show it.
-    window.viewSalnDetail = function(complianceDate, userId, filingType) {
+    window.viewSalnDetail = function(complianceDate, userId, filingType, salnId) {
         // We need special handling if we want to view OTHER users' SALN
         // The existing JS functions use Auth::id() or just fetch based on session
         // We should adjust the JS functions or the backend routes to allow Admin to fetch by User ID.
@@ -234,11 +234,11 @@
         const spouseSignature = filingType === 'Joint Filing' ? 1 : 0;
             
         // Open Print View in new tab
-        const printUrl = `{{ route('printSaln') }}?userid=${userId}&compliance_for=${complianceDate}&as_of_month=${monthNames[asOf.getMonth()]}&as_of_day=${asOf.getDate()}&as_of_year=${asOf.getFullYear()}&print_date=${new Date().toISOString().split('T')[0]}&sworn_date=${complianceDate}&filing_type=${encodeURIComponent(filingType)}&spouse_signature=${spouseSignature}`;
+        const printUrl = `{{ route('printSaln') }}?userid=${userId}&saln_id=${salnId}&compliance_for=${complianceDate}&as_of_month=${monthNames[asOf.getMonth()]}&as_of_day=${asOf.getDate()}&as_of_year=${asOf.getFullYear()}&print_date=${new Date().toISOString().split('T')[0]}&sworn_date=${complianceDate}&filing_type=${encodeURIComponent(filingType)}&spouse_signature=${spouseSignature}`;
         window.open(printUrl, '_blank');
     };
 
-    function promptUpdateFilingType(userId, year, currentType) {
+    function promptUpdateFilingType(userId, salnId, year, currentType) {
         Swal.fire({
             title: 'Update Filing Type',
             text: `Selected Year: ${year}`,
@@ -262,7 +262,7 @@
                     },
                     body: JSON.stringify({
                         user_id: userId,
-                        year: year,
+                        saln_id: salnId,
                         filing_type: newFilingType
                     })
                 })

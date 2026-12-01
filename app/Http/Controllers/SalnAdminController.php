@@ -19,6 +19,26 @@ class SalnAdminController extends Controller
     }
 
     /**
+     * Derived table "d": each user's latest SALN in $year (latest as-of date,
+     * then highest id). A year can hold more than one SALN, e.g. Assumption of
+     * office + Annual Filing. Built from the year's rows only so it stays small.
+     */
+    private function latestSalnInYearSql($year)
+    {
+        $year = (int) $year;
+        return "(SELECT d1.id, d1.user_id, d1.compliance_for, d1.compliance_type, d1.filing_type
+                   FROM hris.saln_declarant d1
+                  WHERE YEAR(d1.compliance_for) = $year
+                    AND NOT EXISTS (
+                        SELECT 1 FROM hris.saln_declarant d2
+                         WHERE d2.user_id = d1.user_id
+                           AND YEAR(d2.compliance_for) = $year
+                           AND (d2.compliance_for > d1.compliance_for
+                                OR (d2.compliance_for = d1.compliance_for AND d2.id > d1.id)))
+                ) d";
+    }
+
+    /**
      * Display the SALN Admin dashboard.
      */
     public function index()
@@ -41,23 +61,24 @@ class SalnAdminController extends Controller
             $year = $request->year ?? date('Y');
             $perPage = $request->per_page ?? 6;
 
+            $year = (int) $year;
+
             $query = User::query()
                 ->leftJoin('hris.employees as e', 'users.id', '=', 'e.user_id')
-                ->leftJoin('hris.saln_declarant as d', function($join) use ($year) {
-                    $join->on('users.id', '=', 'd.user_id')
-                         ->whereYear('d.compliance_for', '=', $year);
-                })
+                // The employee's latest SALN in that year (a year can hold more
+                // than one, e.g. Assumption of office + Annual Filing)
+                ->leftJoin(DB::raw($this->latestSalnInYearSql($year)), 'd.user_id', '=', 'users.id')
                 ->select([
                     'users.id', 'users.fname', 'users.mname', 'users.lname', 'users.suffix',
                     'e.employee_no',
                     'd.compliance_for', 'd.id as declarant_id', 'd.filing_type',
                     // Optimization: Subqueries for assets/liabilities only run for the paginated result set
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.real_properties WHERE user_id = users.id AND YEAR(compliance_for) = $year) as real_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.personal_properties WHERE user_id = users.id AND YEAR(compliance_for) = $year) as personal_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.liabilities WHERE user_id = users.id AND YEAR(compliance_for) = $year) as liabilities"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_real_properties WHERE user_id = users.id AND YEAR(compliance_for) = $year) as spouse_real_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_personal_properties WHERE user_id = users.id AND YEAR(compliance_for) = $year) as spouse_personal_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.spouse_liabilities WHERE user_id = users.id AND YEAR(compliance_for) = $year) as spouse_liabilities"),
+                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.real_properties WHERE saln_id = d.id) as real_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.personal_properties WHERE saln_id = d.id) as personal_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.liabilities WHERE saln_id = d.id) as liabilities"),
+                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_real_properties WHERE saln_id = d.id) as spouse_real_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_personal_properties WHERE saln_id = d.id) as spouse_personal_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.spouse_liabilities WHERE saln_id = d.id) as spouse_liabilities"),
                 ])
                 ->where('users.username', '!=', 'admin');
 
@@ -113,23 +134,23 @@ class SalnAdminController extends Controller
         try {
             $history = \App\Models\Declarant::where('user_id', $userId)
                 ->orderBy('compliance_for', 'desc')
+                ->orderBy('id', 'desc')
                 ->get();
-                
-            // Also calculate net worth for history items if possible
-            $history->transform(function($record) use ($userId) {
-                $compDate = $record->compliance_for;
-                $compYear = date('Y', strtotime($compDate));
-                
-                $real_assets = \App\Models\RealProperties::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('acquisition_cost');
-                $personal_assets = \App\Models\PersonalProperties::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('acquisition_cost');
-                $liabilities = \App\Models\Liabilities::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('outstanding_balance');
-                
+
+            // Net worth of each SALN from the rows linked to it (saln_id)
+            $history->transform(function($record) {
+                $salnId = $record->id;
+
+                $real_assets = \App\Models\RealProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+                $personal_assets = \App\Models\PersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+                $liabilities = \App\Models\Liabilities::where('saln_id', $salnId)->sum('outstanding_balance');
+
                 $assets = $real_assets + $personal_assets;
-                
+
                 if ($record->filing_type === 'Joint Filing') {
-                    $assets += \App\Models\SpouseRealProperties::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('acquisition_cost');
-                    $assets += \App\Models\SpousePersonalProperties::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('acquisition_cost');
-                    $liabilities += \App\Models\SpouseLiabilities::where('user_id', $userId)->whereYear('compliance_for', $compYear)->sum('outstanding_balance');
+                    $assets += \App\Models\SpouseRealProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+                    $assets += \App\Models\SpousePersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
+                    $liabilities += \App\Models\SpouseLiabilities::where('saln_id', $salnId)->sum('outstanding_balance');
                 }
                 
                 $record->net_worth = $assets - $liabilities;
@@ -153,17 +174,14 @@ class SalnAdminController extends Controller
         try {
             $request->validate([
                 'user_id' => 'required|exists:App\Models\User,id',
-                'year' => 'required|integer',
+                'saln_id' => 'required|integer',
                 'filing_type' => 'required|in:Joint Filing,Separate Filing,Not Applicable'
             ]);
 
-            $userId = $request->user_id;
-            $year = $request->year;
             $filingType = $request->filing_type;
 
-            // Find the record
-            $declarant = \App\Models\Declarant::where('user_id', $userId)
-                ->whereYear('compliance_for', $year)
+            $declarant = \App\Models\Declarant::where('id', $request->saln_id)
+                ->where('user_id', $request->user_id)
                 ->first();
 
             if (!$declarant) {
@@ -199,11 +217,10 @@ class SalnAdminController extends Controller
             $employees = DB::table('tdh_user.users as u')
                 ->leftJoin('hris.employees as e', 'u.id', '=', 'e.user_id')
                 ->leftJoin('tdh_user.designation as des', 'u.designation', '=', 'des.id')
-                ->join('hris.saln_declarant as d', function($join) use ($year) {
-                    $join->on('u.id', '=', 'd.user_id')
-                         ->whereYear('d.compliance_for', '=', $year);
-                })
+                // Each employee's latest SALN in that year
+                ->join(DB::raw($this->latestSalnInYearSql($year)), 'd.user_id', '=', 'u.id')
                 ->select([
+                    'd.id as saln_id',
                     'u.id', 'u.fname', 'u.mname', 'u.lname', 'u.suffix',
                     'e.employee_no', 'e.tin_no',
                     'des.description as position',
@@ -216,18 +233,18 @@ class SalnAdminController extends Controller
             $totalFilers = $employees->count();
 
             // Calculate financials for each
-            $summary = $employees->map(function($emp) use ($year) {
-                // Fetch assets/liabilities dynamically
-                $real = DB::table('hris.real_properties')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('acquisition_cost');
-                $personal = DB::table('hris.personal_properties')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('acquisition_cost');
-                $liabilities = DB::table('hris.liabilities')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('outstanding_balance');
-                
+            $summary = $employees->map(function($emp) {
+                // Assets/liabilities of that SALN (rows linked by saln_id)
+                $real = DB::table('hris.real_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
+                $personal = DB::table('hris.personal_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
+                $liabilities = DB::table('hris.liabilities')->where('saln_id', $emp->saln_id)->sum('outstanding_balance');
+
                 $spouseReal = 0; $spousePersonal = 0; $spouseLiabilities = 0;
-                
+
                 if ($emp->filing_type === 'Joint Filing') {
-                    $spouseReal = DB::table('hris.spouse_real_properties')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('acquisition_cost');
-                    $spousePersonal = DB::table('hris.spouse_personal_properties')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('acquisition_cost');
-                    $spouseLiabilities = DB::table('hris.spouse_liabilities')->where('user_id', $emp->id)->whereYear('compliance_for', $year)->sum('outstanding_balance');
+                    $spouseReal = DB::table('hris.spouse_real_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
+                    $spousePersonal = DB::table('hris.spouse_personal_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
+                    $spouseLiabilities = DB::table('hris.spouse_liabilities')->where('saln_id', $emp->saln_id)->sum('outstanding_balance');
                 }
 
                 $totalAssets = $real + $personal + $spouseReal + $spousePersonal;
