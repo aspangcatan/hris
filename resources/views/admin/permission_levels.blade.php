@@ -61,7 +61,7 @@ const MODULE_INFO = {
 };
 
 const LEVEL_LABELS = {
-    admin: 'Admin', dh: 'DH', hr: 'HR', schedule: 'Schedule', sh: 'SH', standard: 'Standard',
+    admin: 'Admin', dh: 'DH', hr: 'HR', printer: 'Printer', schedule: 'Schedule', sh: 'SH', standard: 'Standard',
 };
 
 const PERM_DESCRIPTIONS = {};

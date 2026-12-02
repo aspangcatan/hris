@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\DtrPrintAssignmentService;
 use App\Services\PermissionService;
 use Barryvdh\Snappy\Facades\SnappyPdf;
 use Carbon\Carbon;
@@ -15,7 +16,10 @@ use Illuminate\Support\Facades\Storage;
 
 class DTRController extends Controller
 {
-    public function __construct(private PermissionService $permissions) {}
+    public function __construct(
+        private PermissionService $permissions,
+        private DtrPrintAssignmentService $printAssignments
+    ) {}
 
     private function getCurrentAccessRights(): string
     {
@@ -63,6 +67,15 @@ class DTRController extends Controller
         $accessRights = $this->getCurrentAccessRights();
 
         if ($accessRights === 'admin') {
+            return true;
+        }
+
+        // Designated DTR printers (Printer level): allowed for their own section on top of any role scope.
+        $printSections = $this->printAssignments->printSectionIds((int) Auth::id());
+        if (!empty($printSections) && DB::table('tdh_user.users')
+                ->where('id', $userId)
+                ->whereIn('section', $printSections)
+                ->exists()) {
             return true;
         }
 
@@ -124,59 +137,45 @@ class DTRController extends Controller
     {
         $accessRights = $this->getCurrentAccessRights();
 
-        if ($accessRights === 'admin') {
-            if (!is_null($requestedSection)) {
-                $query->where('u.section', $requestedSection);
+        if ($accessRights !== 'admin') {
+            // Role scope (first match wins, as before) OR the user's designated DTR print sections.
+            $printSections = $this->printAssignments->printSectionIds((int) Auth::id());
+            $isDivisionHead = (bool) session('is_division_head') || $accessRights === 'dh';
+            $isSectionHead = (bool) session('is_section_head');
+
+            if ($accessRights !== 'schedule' && !$isDivisionHead && !$isSectionHead && empty($printSections)) {
+                return false;
             }
 
-            if (!is_null($requestedDivision)) {
-                $query->where('u.division', $requestedDivision);
-            }
+            $query->where(function ($scope) use ($accessRights, $isDivisionHead, $isSectionHead, $printSections) {
+                $scope->whereRaw('1 = 0');
 
-            return true;
-        }
-
-        if ($accessRights === 'schedule') {
-            $managedSections = $this->getScheduleManagedSectionIds(false);
-            if (empty($managedSections)) {
-                $query->whereRaw('1 = 0');
-                return true;
-            }
-
-            if (!is_null($requestedSection)) {
-                if (!in_array($requestedSection, $managedSections, true)) {
-                    $query->whereRaw('1 = 0');
-                    return true;
+                if ($accessRights === 'schedule') {
+                    $managedSections = $this->getScheduleManagedSectionIds(false);
+                    if (!empty($managedSections)) {
+                        $scope->orWhereIn('u.section', $managedSections);
+                    }
+                } elseif ($isDivisionHead) {
+                    $scope->orWhere('u.division', Auth::user()->division);
+                } elseif ($isSectionHead) {
+                    $scope->orWhere('u.section', Auth::user()->section);
                 }
 
-                $query->where('u.section', $requestedSection);
-            } else {
-                $query->whereIn('u.section', $managedSections);
-            }
-
-            if (!is_null($requestedDivision)) {
-                $query->where('u.division', $requestedDivision);
-            }
-
-            return true;
+                if (!empty($printSections)) {
+                    $scope->orWhereIn('u.section', $printSections);
+                }
+            });
         }
 
-        if ((bool) session('is_division_head') || $accessRights === 'dh') {
-            $query->where('u.division', Auth::user()->division);
-
-            if (!is_null($requestedSection)) {
-                $query->where('u.section', $requestedSection);
-            }
-
-            return true;
+        if (!is_null($requestedSection)) {
+            $query->where('u.section', $requestedSection);
         }
 
-        if ((bool) session('is_section_head')) {
-            $query->where('u.section', Auth::user()->section);
-            return true;
+        if (!is_null($requestedDivision)) {
+            $query->where('u.division', $requestedDivision);
         }
 
-        return false;
+        return true;
     }
 
     public function store(Request $request)
@@ -595,6 +594,13 @@ class DTRController extends Controller
     {
         try {
             $userIds = $this->normalizePrintableUserIds($request);
+
+            if (in_array((int) Auth::id(), $userIds, true)
+                && $this->printAssignments->isSelfPrintBlocked((int) Auth::id())) {
+                return response()->json([
+                    'error' => "Your section's DTRs are printed by its designated DTR printer. Please coordinate with them.",
+                ], 403);
+            }
 
             foreach ($userIds as $userId) {
                 if (!$this->canViewEmployeeDtrForUser($userId)) {

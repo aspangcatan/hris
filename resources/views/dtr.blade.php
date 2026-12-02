@@ -114,13 +114,23 @@
             <span>Time Log Record Viewer</span>
         </div>
         {{-- /print_dtr requires dtr.print, so only show the button to those who have it. --}}
+        {{-- Sections with a designated DTR printer can't self-print (see DtrPrintAssignmentService). --}}
+        @php($dtrPrintService = app(\App\Services\DtrPrintAssignmentService::class))
         @permission('dtr.print')
+        @if($dtrPrintService->isSelfPrintBlocked((int) Auth::id()))
+        <div class="text-end small text-muted" style="max-width:320px">
+            <i class="bi bi-info-circle me-1"></i>
+            Your DTR is printed by your section's designated DTR printer:
+            <strong>{{ implode(', ', $dtrPrintService->printerNamesForUser((int) Auth::id())) }}</strong>
+        </div>
+        @else
         <div>
             <button class="btn btn-danger" onclick="printDTR()" title="Print Individual DTR">
                 <i class="bi bi-printer"></i>
                 PRINT DTR
             </button>
         </div>
+        @endif
         @endpermission
     </div>
 

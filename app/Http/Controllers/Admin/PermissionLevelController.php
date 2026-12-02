@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class PermissionLevelController extends Controller
 {
-    private const EDITABLE_LEVELS = ['dh', 'hr', 'schedule', 'sh', 'standard'];
+    private const EDITABLE_LEVELS = ['dh', 'hr', 'printer', 'schedule', 'sh', 'standard'];
 
     public function __construct(private PermissionService $permissions)
     {

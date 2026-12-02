@@ -109,6 +109,16 @@ class PermissionSeeder extends Seeder
                 'schedule.view',
                 'hospital_order.file',
             ],
+            // Designated DTR printer: a standard employee who also prints their section's DTRs.
+            'printer' => [
+                'dtr.view_own','dtr.view_others','dtr.print',
+                'leave.file',
+                'overtime.file',
+                'passslip.file',
+                'saln.view_own',
+                'schedule.view',
+                'hospital_order.file',
+            ],
         ];
 
         foreach ($levelDefaults as $level => $codes) {

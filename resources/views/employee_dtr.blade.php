@@ -2,7 +2,8 @@
 
 @section('content')
 @php($accessRights = strtolower((string) session('access_rights')))
-@php($canViewEmployeeDtr = in_array($accessRights, ['admin', 'schedule', 'dh'], true) || session('is_section_head') || session('is_division_head'))
+@php($dtrPrintSections = app(\App\Services\DtrPrintAssignmentService::class)->printSectionOptions((int) Auth::id()))
+@php($canViewEmployeeDtr = in_array($accessRights, ['admin', 'schedule', 'dh'], true) || session('is_section_head') || session('is_division_head') || !empty($dtrPrintSections))
 
 <style>
 .dtr-shell{display:grid;grid-template-columns:500px minmax(0,1fr);gap:1.25rem}
@@ -157,6 +158,7 @@
 @if($canViewEmployeeDtr)
 <script>
 let userid=0,log_id=0,currentPage=1,visibleEmployeeIds=[];
+const dtrPrintSections=@json($dtrPrintSections);
 const perPage=12,accessRights=@json($accessRights),rawTimelogEditingEnabled=@json((bool) config('hris.dtr_raw_timelog_editing_enabled')),canEditRawTimelog=rawTimelogEditingEnabled&&["admin","it","dh"].includes(accessRights),selectedEmployees=new Set(),defaultViewDtrButtonHtml='<i class="bi bi-eye"></i> View DTR';
 
 $(document).ready(function(){
@@ -179,7 +181,11 @@ $(document).ready(function(){
 });
 
 function initDates(){ $("#bulk_from").val(moment().startOf('month').format('YYYY-MM-DD')); $("#bulk_to").val(moment().endOf('month').format('YYYY-MM-DD')); }
-function initFilters(){ if(["admin","dh"].includes(accessRights)){ loadDivision(); $("#search_section").html('<option value="">All sections</option>'); } else if(accessRights==="schedule"){ loadManagedSections(); } }
+function initFilters(){ if(["admin","dh"].includes(accessRights)){ loadDivision(); $("#search_section").html('<option value="">All sections</option>'); } else if(accessRights==="schedule"){ loadManagedSections(); } else if(dtrPrintSections.length){ loadDtrPrintSections(); } }
+function loadDtrPrintSections(){
+    const select=$("#search_section"); select.html('<option value="">All assigned sections</option>');
+    dtrPrintSections.forEach(s=>select.append($('<option>').val(s.id).text((s.division?s.division+' - ':'')+s.description)));
+}
 function currentFilters(){ return {division:$("#search_division").val()||"",section:$("#search_section").val()||"",fname:$("#search_fname").val()||"",lname:$("#search_lname").val()||""}; }
 
 function loadDivision(){

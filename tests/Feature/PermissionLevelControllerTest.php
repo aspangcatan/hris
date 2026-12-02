@@ -158,6 +158,27 @@ class PermissionLevelControllerTest extends TestCase
         );
     }
 
+    public function test_admin_can_grant_permission_to_printer_level(): void
+    {
+        $admin = User::on('users')->find($this->adminId);
+
+        $this->actingAs($admin)
+             ->withSession(['access_rights' => 'admin'])
+             ->postJson('/admin/permission-levels/update', [
+                 'level'   => 'printer',
+                 'code'    => $this->permCode,
+                 'granted' => true,
+             ])
+             ->assertStatus(200);
+
+        $this->assertTrue(
+            DB::table('hris.access_level_permissions')
+                ->where('level', 'printer')
+                ->where('permission_id', $this->permId)
+                ->exists()
+        );
+    }
+
     public function test_admin_can_revoke_permission_from_level(): void
     {
         $admin = User::on('users')->find($this->adminId);
