@@ -31,6 +31,7 @@
             </a>
         </li>
         @endpermission
+        {{-- Re-Orientation module hidden (2026-12-10)
         <li class="nav-item">
             <a class="nav-link {{ request()->routeIs('reorientation') ? '' : 'collapsed' }}" href="{{ route('reorientation') }}">
                 <i class="bi bi-journal-bookmark"></i>
@@ -45,6 +46,7 @@
             </a>
         </li>
         @endpermission
+        --}}
 
         {{-- DTR MANAGEMENT --}}
         <li class="nav-heading">DTR Management</li>
