@@ -635,40 +635,24 @@ class PrintController extends Controller
                 }
             }
 
-            // saln_id (saln_declarant.id) is the link between a SALN and its rows.
-            // Without it, fall back to the old compliance_for (year or date) match.
+            // saln_id (saln_declarant.id) is the only link between a SALN and its rows.
+            // Rows without a saln_id are never printed.
             $salnId = (int) $request->input('saln_id', 0);
-            if ($salnId > 0) {
-                $salnOwner = DB::table('hris.saln_declarant')->where('id', $salnId)->value('user_id');
-                if ((int) $salnOwner !== (int) $user_id) {
-                    return response('SALN record not found.', 404);
-                }
+            if ($salnId <= 0) {
+                return response('SALN record not found.', 404);
             }
-            $applySalnScope = function ($query) use ($salnId, $complianceFor) {
-                if ($salnId > 0) {
-                    $query->where('saln_id', $salnId);
-                } elseif (!empty($complianceFor)) {
-                    if (strlen($complianceFor) === 4) {
-                        $query->whereYear('compliance_for', $complianceFor);
-                    } else {
-                        $query->where('compliance_for', $complianceFor);
-                    }
-                }
-                return $query;
+            $salnOwner = DB::table('hris.saln_declarant')->where('id', $salnId)->value('user_id');
+            if ((int) $salnOwner !== (int) $user_id) {
+                return response('SALN record not found.', 404);
+            }
+            $applySalnScope = function ($query) use ($salnId) {
+                return $query->where('saln_id', $salnId);
             };
 
             $declarant = DB::table('tdh_user.users as u')
-                ->leftJoin('hris.saln_declarant as d', function ($join) use ($complianceFor, $salnId) {
-                    $join->on('u.id', '=', 'd.user_id');
-                    if ($salnId > 0) {
-                        $join->where('d.id', '=', $salnId);
-                    } elseif (!empty($complianceFor)) {
-                        if (strlen($complianceFor) === 4) {
-                            $join->whereYear('d.compliance_for', '=', $complianceFor);
-                        } else {
-                            $join->where('d.compliance_for', '=', $complianceFor);
-                        }
-                    }
+                ->leftJoin('hris.saln_declarant as d', function ($join) use ($salnId) {
+                    $join->on('u.id', '=', 'd.user_id')
+                        ->where('d.id', '=', $salnId);
                 })
                 ->leftJoin('hris.addresses as a', function ($join) {
                     $join->on('u.id', '=', 'a.user_id')
@@ -701,17 +685,9 @@ class PrintController extends Controller
                 ->first();
 
             $spouse = DB::table('hris.family_backgrounds as f')
-                ->leftJoin('hris.saln_spouse as d', function ($join) use ($complianceFor, $salnId) {
-                    $join->on('f.user_id', '=', 'd.user_id');
-                    if ($salnId > 0) {
-                        $join->where('d.saln_id', '=', $salnId);
-                    } elseif (!empty($complianceFor)) {
-                        if (strlen($complianceFor) === 4) {
-                            $join->whereYear('d.compliance_for', '=', $complianceFor);
-                        } else {
-                            $join->where('d.compliance_for', '=', $complianceFor);
-                        }
-                    }
+                ->leftJoin('hris.saln_spouse as d', function ($join) use ($salnId) {
+                    $join->on('f.user_id', '=', 'd.user_id')
+                        ->where('d.saln_id', '=', $salnId);
                 })
                 ->where('f.user_id', '=', $user_id)
                 ->get([

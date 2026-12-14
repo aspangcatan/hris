@@ -1018,6 +1018,24 @@ class SalnController extends Controller
     }
 
     /**
+     * Column expression for ->sum() on a SALN amount column. Legacy rows store
+     * amounts as text with commas ("1,800,000.00"); a plain SUM() stops at the
+     * first comma. Strips them the same way the printed SALN does.
+     */
+    public static function amountSum($column)
+    {
+        return DB::raw("CAST(REPLACE($column, ',', '') AS DECIMAL(15,2))");
+    }
+
+    /** PHP sum of a SALN amount column over fetched rows (same rule as amountSum). */
+    private static function sumAmounts(array $rows, $column)
+    {
+        return array_sum(array_map(function ($v) {
+            return (double) str_replace(',', '', (string) $v);
+        }, array_column($rows, $column)));
+    }
+
+    /**
      * Assets, liabilities and net worth of one SALN (spouse items only count
      * for Joint Filing).
      */
@@ -1025,16 +1043,16 @@ class SalnController extends Controller
     {
         $salnId = $declarant->id;
 
-        $declarantAssets = RealProperties::where('saln_id', $salnId)->sum('acquisition_cost')
-            + PersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-        $declarantLiabilities = Liabilities::where('saln_id', $salnId)->sum('outstanding_balance');
+        $declarantAssets = RealProperties::where('saln_id', $salnId)->sum(self::amountSum('acquisition_cost'))
+            + PersonalProperties::where('saln_id', $salnId)->sum(self::amountSum('acquisition_cost'));
+        $declarantLiabilities = Liabilities::where('saln_id', $salnId)->sum(self::amountSum('outstanding_balance'));
 
         $spouseAssets = 0;
         $spouseLiabilities = 0;
         if ($declarant->filing_type === 'Joint Filing') {
-            $spouseAssets = SpouseRealProperties::where('saln_id', $salnId)->sum('acquisition_cost')
-                + SpousePersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-            $spouseLiabilities = SpouseLiabilities::where('saln_id', $salnId)->sum('outstanding_balance');
+            $spouseAssets = SpouseRealProperties::where('saln_id', $salnId)->sum(self::amountSum('acquisition_cost'))
+                + SpousePersonalProperties::where('saln_id', $salnId)->sum(self::amountSum('acquisition_cost'));
+            $spouseLiabilities = SpouseLiabilities::where('saln_id', $salnId)->sum(self::amountSum('outstanding_balance'));
         }
 
         $totalAssets = $declarantAssets + $spouseAssets;
@@ -1171,9 +1189,9 @@ class SalnController extends Controller
         $governmentRelatives = GovernmentRelative::where('saln_id', $salnId)->get()->toArray();
 
         // Calculate totals
-        $realPropertiesSubtotal = array_sum(array_column($realProperties, 'acquisition_cost'));
-        $personalPropertiesSubtotal = array_sum(array_column($personalProperties, 'acquisition_cost'));
-        $liabilitiesTotal = array_sum(array_column($liabilities, 'outstanding_balance'));
+        $realPropertiesSubtotal = self::sumAmounts($realProperties, 'acquisition_cost');
+        $personalPropertiesSubtotal = self::sumAmounts($personalProperties, 'acquisition_cost');
+        $liabilitiesTotal = self::sumAmounts($liabilities, 'outstanding_balance');
 
         // If joint filing, include spouse assets
         if ($declarantData->filing_type === 'Joint Filing') {
@@ -1181,9 +1199,9 @@ class SalnController extends Controller
             $spousePersonalProperties = SpousePersonalProperties::where('saln_id', $salnId)->get()->toArray();
             $spouseLiabilities = SpouseLiabilities::where('saln_id', $salnId)->get()->toArray();
 
-            $realPropertiesSubtotal += array_sum(array_column($spouseRealProperties, 'acquisition_cost'));
-            $personalPropertiesSubtotal += array_sum(array_column($spousePersonalProperties, 'acquisition_cost'));
-            $liabilitiesTotal += array_sum(array_column($spouseLiabilities, 'outstanding_balance'));
+            $realPropertiesSubtotal += self::sumAmounts($spouseRealProperties, 'acquisition_cost');
+            $personalPropertiesSubtotal += self::sumAmounts($spousePersonalProperties, 'acquisition_cost');
+            $liabilitiesTotal += self::sumAmounts($spouseLiabilities, 'outstanding_balance');
         }
 
         return [

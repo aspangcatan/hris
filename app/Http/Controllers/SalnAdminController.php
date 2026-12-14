@@ -73,12 +73,12 @@ class SalnAdminController extends Controller
                     'e.employee_no',
                     'd.compliance_for', 'd.id as declarant_id', 'd.filing_type',
                     // Optimization: Subqueries for assets/liabilities only run for the paginated result set
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.real_properties WHERE saln_id = d.id) as real_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.personal_properties WHERE saln_id = d.id) as personal_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.liabilities WHERE saln_id = d.id) as liabilities"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_real_properties WHERE saln_id = d.id) as spouse_real_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(acquisition_cost), 0) FROM hris.spouse_personal_properties WHERE saln_id = d.id) as spouse_personal_assets"),
-                    DB::raw("(SELECT COALESCE(SUM(outstanding_balance), 0) FROM hris.spouse_liabilities WHERE saln_id = d.id) as spouse_liabilities"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(acquisition_cost, ',', '') AS DECIMAL(15,2))), 0) FROM hris.real_properties WHERE saln_id = d.id) as real_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(acquisition_cost, ',', '') AS DECIMAL(15,2))), 0) FROM hris.personal_properties WHERE saln_id = d.id) as personal_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(outstanding_balance, ',', '') AS DECIMAL(15,2))), 0) FROM hris.liabilities WHERE saln_id = d.id) as liabilities"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(acquisition_cost, ',', '') AS DECIMAL(15,2))), 0) FROM hris.spouse_real_properties WHERE saln_id = d.id) as spouse_real_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(acquisition_cost, ',', '') AS DECIMAL(15,2))), 0) FROM hris.spouse_personal_properties WHERE saln_id = d.id) as spouse_personal_assets"),
+                    DB::raw("(SELECT COALESCE(SUM(CAST(REPLACE(outstanding_balance, ',', '') AS DECIMAL(15,2))), 0) FROM hris.spouse_liabilities WHERE saln_id = d.id) as spouse_liabilities"),
                 ])
                 ->where('users.username', '!=', 'admin');
 
@@ -141,16 +141,16 @@ class SalnAdminController extends Controller
             $history->transform(function($record) {
                 $salnId = $record->id;
 
-                $real_assets = \App\Models\RealProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-                $personal_assets = \App\Models\PersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-                $liabilities = \App\Models\Liabilities::where('saln_id', $salnId)->sum('outstanding_balance');
+                $real_assets = \App\Models\RealProperties::where('saln_id', $salnId)->sum(SalnController::amountSum('acquisition_cost'));
+                $personal_assets = \App\Models\PersonalProperties::where('saln_id', $salnId)->sum(SalnController::amountSum('acquisition_cost'));
+                $liabilities = \App\Models\Liabilities::where('saln_id', $salnId)->sum(SalnController::amountSum('outstanding_balance'));
 
                 $assets = $real_assets + $personal_assets;
 
                 if ($record->filing_type === 'Joint Filing') {
-                    $assets += \App\Models\SpouseRealProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-                    $assets += \App\Models\SpousePersonalProperties::where('saln_id', $salnId)->sum('acquisition_cost');
-                    $liabilities += \App\Models\SpouseLiabilities::where('saln_id', $salnId)->sum('outstanding_balance');
+                    $assets += \App\Models\SpouseRealProperties::where('saln_id', $salnId)->sum(SalnController::amountSum('acquisition_cost'));
+                    $assets += \App\Models\SpousePersonalProperties::where('saln_id', $salnId)->sum(SalnController::amountSum('acquisition_cost'));
+                    $liabilities += \App\Models\SpouseLiabilities::where('saln_id', $salnId)->sum(SalnController::amountSum('outstanding_balance'));
                 }
                 
                 $record->net_worth = $assets - $liabilities;
@@ -235,16 +235,16 @@ class SalnAdminController extends Controller
             // Calculate financials for each
             $summary = $employees->map(function($emp) {
                 // Assets/liabilities of that SALN (rows linked by saln_id)
-                $real = DB::table('hris.real_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
-                $personal = DB::table('hris.personal_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
-                $liabilities = DB::table('hris.liabilities')->where('saln_id', $emp->saln_id)->sum('outstanding_balance');
+                $real = DB::table('hris.real_properties')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('acquisition_cost'));
+                $personal = DB::table('hris.personal_properties')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('acquisition_cost'));
+                $liabilities = DB::table('hris.liabilities')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('outstanding_balance'));
 
                 $spouseReal = 0; $spousePersonal = 0; $spouseLiabilities = 0;
 
                 if ($emp->filing_type === 'Joint Filing') {
-                    $spouseReal = DB::table('hris.spouse_real_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
-                    $spousePersonal = DB::table('hris.spouse_personal_properties')->where('saln_id', $emp->saln_id)->sum('acquisition_cost');
-                    $spouseLiabilities = DB::table('hris.spouse_liabilities')->where('saln_id', $emp->saln_id)->sum('outstanding_balance');
+                    $spouseReal = DB::table('hris.spouse_real_properties')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('acquisition_cost'));
+                    $spousePersonal = DB::table('hris.spouse_personal_properties')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('acquisition_cost'));
+                    $spouseLiabilities = DB::table('hris.spouse_liabilities')->where('saln_id', $emp->saln_id)->sum(SalnController::amountSum('outstanding_balance'));
                 }
 
                 $totalAssets = $real + $personal + $spouseReal + $spousePersonal;
