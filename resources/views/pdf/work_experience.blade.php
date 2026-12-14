@@ -9,9 +9,10 @@
     <style>
         @page {
             size: 612pt 1008pt !important;
+            margin: 30px 0; /* top/bottom on every page, incl. continuation pages */
         }
 
-        html, body {
+        body {
             margin: 0px;
             font-size: 16px;
             font-family: Arial, sans-serif;
@@ -51,10 +52,49 @@
         .br {
             border-right: 1px solid black;
         }
+
+
+        .we-entry td {
+            vertical-align: top !important;
+        }
+
+        .we-l1, .we-l2, .we-l3 {
+            position: relative;
+        }
+
+        .we-l1 {
+            padding-left: 40px !important;
+        }
+
+        .we-l2 {
+            padding-left: 55px !important;
+        }
+
+        .we-l3 {
+            padding-left: 75px !important;
+        }
+
+        .we-bullet {
+            position: absolute;
+            margin-left: -13px;
+        }
+
+        .we-first {
+            padding-top: 16px !important;
+        }
+
+        .we-last {
+            padding-bottom: 16px !important;
+        }
+
+        .we-gap {
+            height: 8px !important;
+            font-size: 8px;
+        }
     </style>
 </head>
 <body>
-<div style="padding:10px">
+<div style="padding:0 10px">
     <div>Attachment to CS Form No. 212</div>
     <table>
         <tr class="center border bt bl br" style="background: gray">
@@ -85,34 +125,42 @@
                 from most recent first
             </td>
         </tr>
-        @foreach($related_work as $key)
-            <tr class="bl bt bb br">
-                <td colspan="2">
-                    <ul>
-                        <li>Duration: <span style="margin-left: 5px">{{ $key['duration'] }}</span></li>
-                        <li>Position: <span style="margin-left: 5px">{{ $key['position'] }}</span></li>
-                        <li>Name of Office/Unit: <span style="margin-left: 5px">{{ $key['office_unit'] }}</span></li>
-                        <li>Immediate Supervisor: <span style="margin-left: 5px">{{ $key['supervisor'] }}</span></li>
-                        <li>Name of Agency/Organization and Location: <span
-                                style="margin-left: 5px">{{ $key['agency'] }}</span>
-                        </li>
-                    </ul>
-                    <ul style="margin-left: 15px">
-                        <li>List of Accomplishments and Contributions (if any)</li>
-                        @foreach($key['accomplishments'] as $accomplishment)
-                            <li style="margin-left: 20px">{{ $accomplishment['description'] }}</li>
-                        @endforeach
-                    </ul>
-                    <ul style="margin-left: 15px">
-                        <li>Summary of Actual Duties</li>
-                        @foreach($key['duties'] as $duty)
-                            <li style="margin-left: 20px">{{ $duty['description'] }}</li>
-                        @endforeach
-                    </ul>
-                </td>
-            </tr>
-        @endforeach
     </table>
+    {{-- One row per line (not one row per entry) so dompdf can break long
+         entries across pages instead of clipping them. Short entries are kept
+         together (see below). --}}
+    @foreach($related_work as $key)
+        @php
+            $lines = [
+                ['l1', 'Duration: <span style="margin-left: 5px">' . e($key['duration']) . '</span>'],
+                ['l1', 'Position: <span style="margin-left: 5px">' . e($key['position']) . '</span>'],
+                ['l1', 'Name of Office/Unit: <span style="margin-left: 5px">' . e($key['office_unit']) . '</span>'],
+                ['l1', 'Immediate Supervisor: <span style="margin-left: 5px">' . e($key['supervisor']) . '</span>'],
+                ['l1', 'Name of Agency/Organization and Location: <span style="margin-left: 5px">' . e($key['agency']) . '</span>'],
+                ['gap', ''],
+                ['l2', 'List of Accomplishments and Contributions (if any)'],
+            ];
+            foreach ($key['accomplishments'] as $a) { $lines[] = ['l3', e($a['description'])]; }
+            $lines[] = ['gap', ''];
+            $lines[] = ['l2', 'Summary of Actual Duties'];
+            foreach ($key['duties'] as $d) { $lines[] = ['l3', e($d['description'])]; }
+            $last = count($lines) - 1;
+        @endphp
+        {{-- Keep short entries on one page; let long ones flow so they don't leave a blank gap. --}}
+        <table class="we-entry"{!! count($lines) <= 40 ? ' style="page-break-inside: avoid"' : '' !!}>
+            @foreach($lines as $i => [$level, $html])
+                <tr class="bl br{{ $i === 0 ? ' bt' : '' }}{{ $i === $last ? ' bb' : '' }}">
+                    <td class="we-{{ $level }}{{ $i === 0 ? ' we-first' : '' }}{{ $i === $last ? ' we-last' : '' }}">
+                        @if($level === 'gap')
+                            &nbsp;
+                        @else
+                            <span class="we-bullet">&bull;</span>{!! $html !!}
+                        @endif
+                    </td>
+                </tr>
+            @endforeach
+        </table>
+    @endforeach
     <table style="margin-top: 25px">
         <tr>
             <td style="width: 65%"></td>
