@@ -10,7 +10,7 @@
                     return;
                 }
                 if (data.results.length < 1) {
-                    $("#educational_list").append("<tr><td colspan='8' </td></tr>");
+                    $("#educational_list").html("<tr><td colspan='9'></td></tr>");
                     return;
                 }
                 $("#educational_list").empty();

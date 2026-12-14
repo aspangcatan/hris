@@ -62,15 +62,20 @@
 
                 const license_no = (params.license_no) ? params.license_no : "";
                 const license_expiry = (params.license_expiry) ? moment(params.license_expiry).format("MM/DD/YYYY") : "";
+                const rating = (params.rating) ? params.rating : "";
+                const examination_place = (params.examination_place) ? params.examination_place : "";
+                // Same formatting as getCivilService(): optional dates stay blank instead of "Invalid date"
+                const examination_date = ((params.examination_date) ? moment(params.examination_date).format("MM/DD/YYYY") : "")
+                    + ((params.examination_end_date) ? "-" + moment(params.examination_end_date).format("MM/DD/YYYY") : "");
 
                 if (params.id == 0) {
                     //APPEND NEW ROW
                     const tr = `
                     <tr id='civil_service_` + data.id + `'>
                     <td>` + params.career_service + `</td>
-                    <td>` + params.rating + `</td>
-                    <td>` + moment(params.examination_date).format("MM/DD/YYYY") + `-` + moment(params.examination_end_date).format("MM/DD/YYYY") + `</td>
-                    <td>` + params.examination_place + `</td>
+                    <td>` + rating + `</td>
+                    <td>` + examination_date + `</td>
+                    <td>` + examination_place + `</td>
                     <td>` + license_no + `</td>
                     <td>` + license_expiry + `</td>
                     <td>
@@ -84,9 +89,9 @@
                     $("#civil_service_list").append(tr);
                 } else {
                     $("#civil_service_" + params.id + " td:eq(0)").text(params.career_service);
-                    $("#civil_service_" + params.id + " td:eq(1)").text(params.rating);
-                    $("#civil_service_" + params.id + " td:eq(2)").text(moment(params.examination_date).format("MM/DD/YYYY") + "-" + moment(params.examination_end_date).format("MM/DD/YYYY"));
-                    $("#civil_service_" + params.id + " td:eq(3)").text(params.examination_place);
+                    $("#civil_service_" + params.id + " td:eq(1)").text(rating);
+                    $("#civil_service_" + params.id + " td:eq(2)").text(examination_date);
+                    $("#civil_service_" + params.id + " td:eq(3)").text(examination_place);
                     $("#civil_service_" + params.id + " td:eq(4)").text(license_no);
                     $("#civil_service_" + params.id + " td:eq(5)").text(license_expiry);
                 }

@@ -1,4 +1,33 @@
 <script>
+    // One row of the Work Experience table. Used both when loading and after adding,
+    // so the cells always line up with the table header.
+    function buildWorkRow(it) {
+        const working_to = (it.is_current_work == "1") ? "Present" : moment(it.working_to).format("MM/DD/YYYY");
+        const is_government = (it.is_government == "1") ? "Y" : "N";
+        const from = moment(it.working_from).format("YYYY-MM-DD");
+        let tr = `<tr id='work_id_` + it.id + `' data-from='` + from + `'>`;
+        tr += `<td>` + it.position + `</td>`;
+        tr += `<td>` + it.agency + `</td>`;
+        tr += `<td>` + moment(it.working_from).format("MM/DD/YYYY") + `</td>`;
+        tr += `<td>` + working_to + `</td>`;
+        tr += `<td>` + (it.monthly_salary ?? '') + `</td>`;
+        tr += `<td>` + (it.salary_grade ?? '') + `</td>`;
+        tr += `<td>` + it.appointment_status + `</td>`;
+        tr += `<td>` + is_government + `</td>`;
+        tr += `<td class="d-none">` + it.is_current_work + `</td>`;
+        @if(Route::currentRouteName() == "profile")
+            tr += `<td>
+                    <div class="d-flex justify-content-center gap-2 flex-wrap">
+                        <button type='button'  class="btn btn-action btn-edit" onClick="editWork(` + it.id + `)" title="Edit"><i class="bi bi-pencil"></i></button>
+                        <button type='button' class="btn btn-action btn-delete" title="Delete" onClick="deleteWork(` + it.id + `)"><i class="bi bi-trash"></i></button>
+                    </div>
+               </td>`;
+        @else
+            tr += `<td></td>`;
+        @endif
+        return tr + `</tr>`;
+    }
+
     function getWork(id) {
         if (is_work_loaded) return;
         fetch('{{route('getWork')}}?id=' + id, {
@@ -11,32 +40,7 @@
                     return;
                 }
                 is_work_loaded = true;
-                data.results.forEach(it => {
-                    const working_to = (it.is_current_work == "1") ? "Present" : moment(it.working_to).format("MM/DD/YYYY");
-                    const is_government = (it.is_government == "1") ? "Y" : "N";
-                    let tr = `<tr id='work_id_` + it.id + `'>`;
-                    tr += `<td>` + it.position + `</td>`;
-                    tr += `<td>` + it.agency + `</td>`;
-                    tr += `<td>` + moment(it.working_from).format("MM/DD/YYYY") + `</td>`;
-                    tr += `<td>` + working_to + `</td>`;
-                    tr += `<td>` + it.monthly_salary + `</td>`;
-                    tr += `<td>` + it.salary_grade + `</td>`;
-                    tr += `<td>` + it.appointment_status + `</td>`;
-                    tr += `<td>` + is_government + `</td>`;
-                    tr += `<td class="d-none">` + it.is_current_work + `</td>`;
-                    @if(Route::currentRouteName() == "profile")
-                        tr += `<td>
-                                <div class="d-flex justify-content-center gap-2 flex-wrap">
-                                    <button type='button'  class="btn btn-action btn-edit" onClick="editWork(` + it.id + `)" title="Edit"><i class="bi bi-pencil"></i></button>
-                                    <button type='button' class="btn btn-action btn-delete" title="Delete" onClick="deleteWork(` + it.id + `)"><i class="bi bi-trash"></i></button>
-                                </div>
-                           </td>`
-                    @else
-                        tr += `<td></td>`
-                    @endif
-                        tr += `</tr>`;
-                    $("#work_list").append(tr);
-                });
+                data.results.forEach(it => $("#work_list").append(buildWorkRow(it)));
             }).catch(err => {
             console.log(err);
         });
@@ -61,26 +65,14 @@
                 const working_to = (params.is_current_work == "1") ? "Present" : moment(params.working_to).format("MM/DD/YYYY");
                 const is_government = (params.is_government == "1") ? "Y" : "N";
                 if (params.id == 0) {
-                    const tr = `
-                <tr id='work_id_` + data.id + `'>
-                <td>` + params.position + `</td>
-                <td>` + params.agency + `</td>
-                <td>` + moment(params.working_from).format("MM/DD/YYYY") + `</td>
-                <td>` + working_to + `</td>
-                <td class="d-none">` + params.monthly_salary + `</td>
-                <td class="d-none" ">` + params.salary_grade + `</td>
-                <td>` + params.appointment_status + `</td>
-                <td>` + is_government + `</td>
-                <td class="d-none">` + params.is_current_work + `</td>
-                <td>
-                    <div class="d-flex justify-content-center gap-2 flex-wrap">
-                        <button type='button'  class="btn btn-action btn-edit" onClick="editWork(` + data.id + `)" title="Edit"><i class="bi bi-pencil"></i></button>
-                        <button type='button' class="btn btn-action btn-delete" title="Delete" onClick="deleteWork(` + data.id + `)"><i class="bi bi-trash"></i></button>
-                    </div>
-                </td>
-                </tr>`;
-                    $("#work_list").append(tr);
+                    // Same markup as getWork(), placed in its date order (newest first)
+                    const $tr = $(buildWorkRow(Object.assign({}, params, {id: data.id})));
+                    const $older = $("#work_list > tr").filter(function () {
+                        return ($(this).data('from') || '') < params.working_from;
+                    }).first();
+                    $older.length ? $tr.insertBefore($older) : $("#work_list").append($tr);
                 } else {
+                    $("#work_id_" + params.id).attr('data-from', params.working_from).data('from', params.working_from);
                     $("#work_id_" + params.id + " td:eq(0)").text(params.position);
                     $("#work_id_" + params.id + " td:eq(1)").text(params.agency);
                     $("#work_id_" + params.id + " td:eq(2)").text(moment(params.working_from).format("MM/DD/YYYY"));
@@ -128,7 +120,7 @@
                 }
 
                 $("#work_id_" + id).remove();
-                toastr.success(err, "Success");
+                toastr.success(data.message, "Success");
             }).catch(err => {
             console.log(err);
         });
