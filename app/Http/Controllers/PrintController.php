@@ -579,7 +579,7 @@ class PrintController extends Controller
         abort_unless($owns, 404);
 
         try {
-            $related_work = RelatedWork::where('work_id', $request->work_id)->get();
+            $related_work = RelatedWork::recentFirst($request->work_id);
             for ($i = 0; $i < count($related_work); $i++) {
                 $accomplishment = RelatedAccomplishment::where('related_id', $related_work[$i]->id)->get();
                 $duties = RelatedDuties::where('related_id', $related_work[$i]->id)->get();

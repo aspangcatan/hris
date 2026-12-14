@@ -142,7 +142,7 @@ class PromotionWorkController extends Controller
             if (!$this->ownsApplication($request->work_id)) {
                 return response(['code' => 200, 'results' => []]);
             }
-            $results = RelatedWork::where('work_id', $request->work_id)->orderBy('id')->get();
+            $results = RelatedWork::recentFirst($request->work_id);
 
             for ($i = 0; $i < count($results); $i++) {
                 $results[$i]->accomplishment = RelatedAccomplishment::where('related_id', $results[$i]->id)->get(['description']);
