@@ -20,7 +20,7 @@
 <div class="promo-board">
     <div class="promo-head">
         <div class="promo-head-title">
-            <h4>Positions Applied</h4>
+            <h4>Work Experience Sheet</h4>
             <span>Record each position you apply for, then add the related work experience to print.</span>
         </div>
         <button class="btn btn-success btn-sm" id="btn_add_position">

@@ -11,7 +11,7 @@
         <li class="nav-item">
             <a class="nav-link {{ request()->routeIs('promotion_applied') ? '' : 'collapsed' }}" href="{{ route('promotion_applied') }}">
                 <i class="bi bi-award"></i>
-                <span>Position Applied</span>
+                <span>Work Experience Sheet</span>
             </a>
         </li>
         @permission('saln.view_own')
