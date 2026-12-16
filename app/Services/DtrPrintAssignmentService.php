@@ -8,14 +8,18 @@ use Illuminate\Support\Facades\DB;
  * Designated DTR printers.
  *
  * A user whose tdh_user.user_priv level (syscode hris) is "Printer" views and
- * prints the DTRs of everyone in their own section. Once a section has at least
- * one Printer, its regular employees can no longer print their own DTR - admins,
+ * prints the DTRs of everyone in their own section. A "Schedule" level user does
+ * the same for the sections assigned to them in hris.schedule_user_sections
+ * (their view/print scope comes from the schedule role in DTRController).
+ * Once a section has at least one of either, its regular employees can no
+ * longer print their own DTR - admins,
  * their section/division head, schedule managers of the section and the
  * printers themselves are exempt.
  */
 class DtrPrintAssignmentService
 {
     public const PRINTER_LEVEL = 'printer';
+    public const SCHEDULE_LEVEL = 'schedule';
 
     public function __construct(private PermissionService $permissions) {}
 
@@ -72,7 +76,7 @@ class DtrPrintAssignmentService
         return !($isSectionHead || $isDivisionHead || $managesSchedule);
     }
 
-    /** Display names of the Printer-level users in the given user's section. */
+    /** Display names of the Printer/Schedule users who print for the given user's section. */
     public function printerNamesForUser(int $userId): array
     {
         $sectionId = (int) DB::table('tdh_user.users')->where('id', $userId)->value('section');
@@ -85,13 +89,26 @@ class DtrPrintAssignmentService
             ->all();
     }
 
+    /** Printer-level users of the section plus Schedule-level users assigned to it. */
     private function printersInSection(int $sectionId)
     {
         return DB::table('tdh_user.users as u')
             ->join('tdh_user.user_priv as up', 'up.user_id', '=', 'u.id')
             ->where('up.syscode', 'hris')
-            ->whereRaw('LOWER(up.level) = ?', [self::PRINTER_LEVEL])
-            ->where('u.section', $sectionId)
+            ->where(function ($query) use ($sectionId) {
+                $query->where(function ($printer) use ($sectionId) {
+                    $printer->whereRaw('LOWER(up.level) = ?', [self::PRINTER_LEVEL])
+                        ->where('u.section', $sectionId);
+                })->orWhere(function ($schedule) use ($sectionId) {
+                    $schedule->whereRaw('LOWER(up.level) = ?', [self::SCHEDULE_LEVEL])
+                        ->whereExists(function ($assigned) use ($sectionId) {
+                            $assigned->selectRaw('1')
+                                ->from('hris.schedule_user_sections as sus')
+                                ->whereColumn('sus.user_id', 'u.id')
+                                ->where('sus.section_id', $sectionId);
+                        });
+                });
+            })
             ->orderBy('u.lname')
             ->get(['u.id', 'u.fname', 'u.lname']);
     }

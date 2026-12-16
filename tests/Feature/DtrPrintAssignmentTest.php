@@ -24,6 +24,8 @@ class DtrPrintAssignmentTest extends TestCase
     private const SECTION_HEAD = 9284;  // head of section A
     private const ADMIN = 9285;         // admin level, in section A
 
+    private const SCHEDULER = 9286;     // section A, level "schedule" (seeded per test)
+
     private int $divisionId;
     private int $sectionAId;
     private int $sectionBId;
@@ -66,11 +68,12 @@ class DtrPrintAssignmentTest extends TestCase
 
     private function ids(): array
     {
-        return [self::PRINTER, self::EMPLOYEE, self::OTHER, self::SECTION_HEAD, self::ADMIN];
+        return [self::PRINTER, self::EMPLOYEE, self::OTHER, self::SECTION_HEAD, self::ADMIN, self::SCHEDULER];
     }
 
     private function cleanup(): void
     {
+        DB::table('hris.schedule_user_sections')->whereIn('user_id', $this->ids())->delete();
         DB::table('hris.user_permissions')->whereIn('user_id', $this->ids())->delete();
         DB::table('hris.permission_audit_logs')->whereIn('target_user_id', $this->ids())->delete();
         DB::table('tdh_user.user_priv')->whereIn('user_id', $this->ids())->delete();
@@ -215,5 +218,44 @@ class DtrPrintAssignmentTest extends TestCase
         $page->assertOk();
         $page->assertDontSee('You are not authorized to access this page.');
         $page->assertSee('DtrPrintTestSectionA');
+    }
+
+    private function assignSchedule(int $userId, int $sectionId): void
+    {
+        DB::table('hris.schedule_user_sections')->insert(['user_id' => $userId, 'section_id' => $sectionId]);
+    }
+
+    /** @test */
+    public function schedule_user_assigned_to_a_section_blocks_self_print_there_and_can_print_it(): void
+    {
+        $this->seedUser(self::SCHEDULER, $this->sectionAId, 'Schedule');
+        $this->assignSchedule(self::SCHEDULER, $this->sectionBId);
+        $service = app(DtrPrintAssignmentService::class);
+
+        $this->assertTrue($service->isSelfPrintBlocked(self::OTHER));
+        $this->assertSame(['Dpt' . self::SCHEDULER . ' Tester'], $service->printerNamesForUser(self::OTHER));
+        // Own section A is not assigned to them, so they are not listed as its printer.
+        $this->assertSame(['Dpt' . self::PRINTER . ' Tester'], $service->printerNamesForUser(self::EMPLOYEE));
+
+        $this->actAs(self::SCHEDULER, 'schedule');
+        $this->assertTrue($this->callPrivate(app(DTRController::class), 'canViewEmployeeDtrForUser', [self::OTHER]));
+    }
+
+    /** @test */
+    public function schedule_user_is_not_blocked_in_a_section_they_handle(): void
+    {
+        $this->seedUser(self::SCHEDULER, $this->sectionBId, 'schedule');
+        $this->assignSchedule(self::SCHEDULER, $this->sectionBId);
+
+        $this->assertFalse(app(DtrPrintAssignmentService::class)->isSelfPrintBlocked(self::SCHEDULER));
+    }
+
+    /** @test */
+    public function schedule_level_without_assignment_or_assignment_without_level_does_not_block(): void
+    {
+        $this->seedUser(self::SCHEDULER, $this->sectionBId, 'schedule');
+        $this->assignSchedule(self::SECTION_HEAD, $this->sectionBId); // standard level
+
+        $this->assertFalse(app(DtrPrintAssignmentService::class)->isSelfPrintBlocked(self::OTHER));
     }
 }
