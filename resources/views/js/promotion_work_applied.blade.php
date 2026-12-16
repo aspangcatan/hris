@@ -12,8 +12,23 @@
         return $('<div>').text(value == null ? '' : String(value)).html();
     }
 
-    function linesOf(selector) {
-        return ($(selector).val() || '').split('\n').map(s => s.trim()).filter(s => s !== '');
+    const OUTLINE_FIELDS = {work_accomplishment: "Accomplishments", work_duties: "Actual duties"};
+
+    function outlineHtml(rows) {
+        return `<div class="pw-outline">` + rows.map(r =>
+            `<div class="pw-outline-row` + (r.level === 2 ? ` is-sub` : ``) + `"><b>` + r.marker + `</b><span>` + esc(r.text) + `</span></div>`
+        ).join("") + `</div>`;
+    }
+
+    function renderPreview(id, rows) {
+        $("#" + id + "_preview").toggleClass("d-none", !rows.length)
+            .html(`<div class="pw-list-label">Preview</div>` + outlineHtml(rows));
+    }
+
+    function setOutline(id, rows) {
+        const text = OutlineList.toText((rows || []).map(r => r.description));
+        $("#" + id).val(text);
+        renderPreview(id, OutlineList.rows(OutlineList.parse(text)));
     }
 
     function sendJson(url, method, params) {
@@ -76,8 +91,8 @@
         $("#work_office").val(item ? item.office_unit : "");
         $("#work_supervisor").val(item ? item.supervisor : "");
         $("#work_agency").val(item ? item.agency : "");
-        $("#work_accomplishment").val(item ? (item.accomplishment || []).map(a => a.description).join("\n") : "");
-        $("#work_duties").val(item ? (item.duties || []).map(d => d.description).join("\n") : "");
+        setOutline("work_accomplishment", item ? item.accomplishment : []);
+        setOutline("work_duties", item ? item.duties : []);
 
         $(".pw-card").removeClass("is-editing");
         if (item) $("#related_work_id_" + item.id).addClass("is-editing");
@@ -107,7 +122,7 @@
 
         items.forEach(it => {
             const listHtml = (rows) => rows && rows.length
-                ? `<ul>` + rows.map(r => `<li>` + esc(r.description) + `</li>`).join("") + `</ul>`
+                ? outlineHtml(OutlineList.rows(OutlineList.parse(OutlineList.toText(rows.map(r => r.description)))))
                 : `<div class="pw-none">None</div>`;
 
             $list.append(`
@@ -136,6 +151,16 @@
     }
 
     $(document).ready(function () {
+        Object.keys(OUTLINE_FIELDS).forEach(id =>
+            OutlineList.attach(document.getElementById(id), rows => renderPreview(id, rows)));
+
+        // mousedown would move focus out of the textarea and lose the selection
+        $(".pw-indent").on("mousedown", e => e.preventDefault()).on("click", function () {
+            const el = document.getElementById($(this).attr("data-target"));
+            el.focus();
+            OutlineList.shift(el, !!$(this).attr("data-outdent"));
+        });
+
         $("#btn_add_position").click(() => openApplication(0));
 
         $("body").on("click", ".promo-row", function (e) {
@@ -291,6 +316,19 @@
                 return;
             }
 
+            const outlines = {};
+            for (const id of Object.keys(OUTLINE_FIELDS)) {
+                const el = document.getElementById(id);
+                OutlineList.normalizeField(el);
+                outlines[id] = OutlineList.parse(el.value);
+                const too_long = OutlineList.firstTooLong(outlines[id]);
+                if (too_long) {
+                    $(el).addClass("is-invalid").trigger("focus");
+                    toastr.error(OUTLINE_FIELDS[id] + ": item " + too_long + " (\"" + esc(outlines[id][too_long - 1].text.slice(0, 40)) + "...\") is too long. Each item can have up to " + (OutlineList.MAX_LENGTH - 1) + " characters; split it into sub-items.", "Ooops");
+                    return;
+                }
+            }
+
             to_date = present ? "Present" : moment(to_date).format("MMMM D, YYYY");
             const params = {
                 id: related_work_id,
@@ -300,8 +338,8 @@
                 office: fields.work_office,
                 supervisor: fields.work_supervisor,
                 agency: fields.work_agency,
-                accomplishments: linesOf("#work_accomplishment"),
-                duties: linesOf("#work_duties")
+                accomplishments: outlines.work_accomplishment,
+                duties: outlines.work_duties
             };
 
             const $btn = $(this).prop("disabled", true);

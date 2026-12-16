@@ -58,7 +58,7 @@
             vertical-align: top !important;
         }
 
-        .we-l1, .we-l2, .we-l3 {
+        .we-l1, .we-l2, .we-l3, .we-o1, .we-o2 {
             position: relative;
         }
 
@@ -72,6 +72,20 @@
 
         .we-l3 {
             padding-left: 75px !important;
+        }
+
+        /* Outline items (A. / 1.): wrapped lines align under the text, not the marker. */
+        .we-o1 {
+            padding-left: 88px !important;
+        }
+
+        .we-o2 {
+            padding-left: 116px !important;
+        }
+
+        .we-marker {
+            position: absolute;
+            margin-left: -26px;
         }
 
         .we-bullet {
@@ -131,6 +145,11 @@
          together (see below). --}}
     @foreach($related_work as $key)
         @php
+            $listLines = function ($items) {
+                return array_map(function ($row) {
+                    return [$row['marker'] === '•' ? 'l3' : 'o' . $row['level'], e($row['text']), $row['marker']];
+                }, \App\Services\OutlineList::rows(collect($items)->pluck('description')->all()));
+            };
             $lines = [
                 ['l1', 'Duration: <span style="margin-left: 5px">' . e($key['duration']) . '</span>'],
                 ['l1', 'Position: <span style="margin-left: 5px">' . e($key['position']) . '</span>'],
@@ -140,19 +159,22 @@
                 ['gap', ''],
                 ['l2', 'List of Accomplishments and Contributions (if any)'],
             ];
-            foreach ($key['accomplishments'] as $a) { $lines[] = ['l3', e($a['description'])]; }
+            $lines = array_merge($lines, $listLines($key['accomplishments']));
             $lines[] = ['gap', ''];
             $lines[] = ['l2', 'Summary of Actual Duties'];
-            foreach ($key['duties'] as $d) { $lines[] = ['l3', e($d['description'])]; }
+            $lines = array_merge($lines, $listLines($key['duties']));
             $last = count($lines) - 1;
         @endphp
         {{-- Keep short entries on one page; let long ones flow so they don't leave a blank gap. --}}
         <table class="we-entry"{!! count($lines) <= 40 ? ' style="page-break-inside: avoid"' : '' !!}>
-            @foreach($lines as $i => [$level, $html])
+            @foreach($lines as $i => $line)
+                @php [$level, $html] = $line; @endphp
                 <tr class="bl br{{ $i === 0 ? ' bt' : '' }}{{ $i === $last ? ' bb' : '' }}">
                     <td class="we-{{ $level }}{{ $i === 0 ? ' we-first' : '' }}{{ $i === $last ? ' we-last' : '' }}">
                         @if($level === 'gap')
                             &nbsp;
+                        @elseif($level === 'o1' || $level === 'o2')
+                            <span class="we-marker">{{ $line[2] }}</span>{!! $html !!}
                         @else
                             <span class="we-bullet">&bull;</span>{!! $html !!}
                         @endif

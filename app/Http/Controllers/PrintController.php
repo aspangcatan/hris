@@ -581,8 +581,8 @@ class PrintController extends Controller
         try {
             $related_work = RelatedWork::recentFirst($request->work_id);
             for ($i = 0; $i < count($related_work); $i++) {
-                $accomplishment = RelatedAccomplishment::where('related_id', $related_work[$i]->id)->get();
-                $duties = RelatedDuties::where('related_id', $related_work[$i]->id)->get();
+                $accomplishment = RelatedAccomplishment::where('related_id', $related_work[$i]->id)->orderBy('id')->get();
+                $duties = RelatedDuties::where('related_id', $related_work[$i]->id)->orderBy('id')->get();
                 $related_work[$i]->accomplishments = $accomplishment;
                 $related_work[$i]->duties = $duties;
             }

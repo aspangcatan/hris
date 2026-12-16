@@ -6,6 +6,7 @@ use App\Models\PromotionWork;
 use App\Models\RelatedAccomplishment;
 use App\Models\RelatedDuties;
 use App\Models\RelatedWork;
+use App\Services\OutlineList;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -96,6 +97,18 @@ class PromotionWorkController extends Controller
                 return response(['code' => 500, 'message' => 'Application not found']);
             }
 
+            $accomplishments = OutlineList::toDescriptions($request->accomplishments);
+            $duties = OutlineList::toDescriptions($request->duties);
+            foreach (['Accomplishments' => $accomplishments, 'Actual duties' => $duties] as $label => $list) {
+                if ($position = OutlineList::firstTooLong($list)) {
+                    return response([
+                        'code' => 500,
+                        'message' => $label . ': item ' . $position . ' is too long. Each item can have up to '
+                            . (OutlineList::MAX_LENGTH - 1) . ' characters.',
+                    ]);
+                }
+            }
+
             $related_work = RelatedWork::where('id', $request->id)->where('work_id', $request->work_id)->first();
             $is_new = !$related_work;
             if ($is_new) {
@@ -111,20 +124,8 @@ class PromotionWorkController extends Controller
 
             $related_work_id = $related_work->id;
 
-            // Always replace the lists so removing every item actually clears them.
-            $this->deleteRelatedChildren($related_work_id);
-            foreach ($this->cleanList($request->accomplishments) as $a) {
-                $item = new RelatedAccomplishment;
-                $item->related_id = $related_work_id;
-                $item->description = $a;
-                $item->save();
-            }
-            foreach ($this->cleanList($request->duties) as $d) {
-                $item = new RelatedDuties;
-                $item->related_id = $related_work_id;
-                $item->description = $d;
-                $item->save();
-            }
+            $this->replaceList(RelatedAccomplishment::class, $related_work_id, $accomplishments);
+            $this->replaceList(RelatedDuties::class, $related_work_id, $duties);
 
             return response([
                 'code' => 200,
@@ -145,8 +146,8 @@ class PromotionWorkController extends Controller
             $results = RelatedWork::recentFirst($request->work_id);
 
             for ($i = 0; $i < count($results); $i++) {
-                $results[$i]->accomplishment = RelatedAccomplishment::where('related_id', $results[$i]->id)->get(['description']);
-                $results[$i]->duties = RelatedDuties::where('related_id', $results[$i]->id)->get(['description']);
+                $results[$i]->accomplishment = RelatedAccomplishment::where('related_id', $results[$i]->id)->orderBy('id')->get(['description']);
+                $results[$i]->duties = RelatedDuties::where('related_id', $results[$i]->id)->orderBy('id')->get(['description']);
             }
             return response(['code' => 200, 'results' => $results]);
         } catch (\Exception $exception) {
@@ -165,12 +166,18 @@ class PromotionWorkController extends Controller
         RelatedDuties::where('related_id', $related_id)->delete();
     }
 
-    private function cleanList($items): array
+    /**
+     * Replaces a list, so removing every item clears it. The new rows go in before the
+     * old ones are deleted: these tables may be MyISAM, where a transaction does nothing.
+     */
+    private function replaceList(string $model, $related_id, array $descriptions): void
     {
-        return collect(is_array($items) ? $items : [])
-            ->map(function ($v) { return trim((string) $v); })
-            ->filter(function ($v) { return $v !== ''; })
-            ->values()
-            ->all();
+        $old_ids = $model::where('related_id', $related_id)->pluck('id');
+        if ($descriptions) {
+            $model::insert(array_map(function ($description) use ($related_id) {
+                return ['related_id' => $related_id, 'description' => $description];
+            }, $descriptions));
+        }
+        $model::whereIn('id', $old_ids)->delete();
     }
 }
