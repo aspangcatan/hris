@@ -153,7 +153,7 @@
                     <div class="form-floating">
                         <select class="form-select form-control-sm" id="filter_year">
                             <option value="" selected disabled>Select year</option>
-                            @for($year = 2023; $year <= \Carbon\Carbon::now()->format('Y'); $year++)
+                            @for($year = 2023; $year <= \Carbon\Carbon::now()->year + 1; $year++)
                                 <option>{{ $year }}</option>
                             @endfor
                         </select>
