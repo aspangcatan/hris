@@ -9,8 +9,6 @@ namespace App\Services;
  */
 class OutlineList
 {
-    const MAX_LENGTH = 255; // description column, including the leading tab
-
     /** Submitted items ({level, text} or plain strings) to stored descriptions. */
     public static function toDescriptions($items): array
     {
@@ -24,17 +22,6 @@ class OutlineList
             $descriptions[] = ($is_sub ? "\t" : '') . $text;
         }
         return $descriptions;
-    }
-
-    /** 1-based position of the first description that does not fit the column, or null. */
-    public static function firstTooLong(array $descriptions): ?int
-    {
-        foreach (array_values($descriptions) as $i => $description) {
-            if (mb_strlen($description) > self::MAX_LENGTH) {
-                return $i + 1;
-            }
-        }
-        return null;
     }
 
     /** Stored descriptions to rows of level, marker and text, ready to display. */

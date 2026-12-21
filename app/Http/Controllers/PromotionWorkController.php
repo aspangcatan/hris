@@ -99,15 +99,6 @@ class PromotionWorkController extends Controller
 
             $accomplishments = OutlineList::toDescriptions($request->accomplishments);
             $duties = OutlineList::toDescriptions($request->duties);
-            foreach (['Accomplishments' => $accomplishments, 'Actual duties' => $duties] as $label => $list) {
-                if ($position = OutlineList::firstTooLong($list)) {
-                    return response([
-                        'code' => 500,
-                        'message' => $label . ': item ' . $position . ' is too long. Each item can have up to '
-                            . (OutlineList::MAX_LENGTH - 1) . ' characters.',
-                    ]);
-                }
-            }
 
             $related_work = RelatedWork::where('id', $request->id)->where('work_id', $request->work_id)->first();
             $is_new = !$related_work;

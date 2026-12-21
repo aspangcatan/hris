@@ -321,12 +321,6 @@
                 const el = document.getElementById(id);
                 OutlineList.normalizeField(el);
                 outlines[id] = OutlineList.parse(el.value);
-                const too_long = OutlineList.firstTooLong(outlines[id]);
-                if (too_long) {
-                    $(el).addClass("is-invalid").trigger("focus");
-                    toastr.error(OUTLINE_FIELDS[id] + ": item " + too_long + " (\"" + esc(outlines[id][too_long - 1].text.slice(0, 40)) + "...\") is too long. Each item can have up to " + (OutlineList.MAX_LENGTH - 1) + " characters; split it into sub-items.", "Ooops");
-                    return;
-                }
             }
 
             to_date = present ? "Present" : moment(to_date).format("MMMM D, YYYY");

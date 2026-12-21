@@ -58,11 +58,4 @@ class OutlineListTest extends TestCase
         );
         $this->assertSame([], OutlineList::toDescriptions(null));
     }
-
-    /** @test */
-    public function the_first_item_over_the_column_limit_is_reported(): void
-    {
-        $this->assertNull(OutlineList::firstTooLong(['a', str_repeat('ñ', 255)]));
-        $this->assertSame(2, OutlineList::firstTooLong(['a', "\t" . str_repeat('b', 255)]));
-    }
 }

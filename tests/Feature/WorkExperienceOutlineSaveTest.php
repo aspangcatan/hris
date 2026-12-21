@@ -72,13 +72,12 @@ class WorkExperienceOutlineSaveTest extends TestCase
     }
 
     /** @test */
-    public function an_item_that_is_too_long_is_refused_and_keeps_the_saved_list(): void
+    public function an_item_longer_than_255_characters_is_saved_in_full(): void
     {
-        $saved = $this->saveWork([['level' => 1, 'text' => 'Keep me']]);
-        $refused = $this->saveWork([['level' => 1, 'text' => 'New'], ['level' => 2, 'text' => str_repeat('x', 255)]], $saved['id']);
+        $long = str_repeat('x', 1000);
+        $saved = $this->saveWork([['level' => 1, 'text' => $long], ['level' => 2, 'text' => $long]]);
 
-        $this->assertSame(500, $refused['code']);
-        $this->assertStringContainsString('Actual duties: item 2 is too long', $refused['message']);
-        $this->assertSame(['Keep me'], $this->savedDuties());
+        $this->assertSame(200, $saved['code'], json_encode($saved));
+        $this->assertSame([$long, "\t" . $long], $this->savedDuties());
     }
 }

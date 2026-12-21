@@ -46,6 +46,6 @@
 @include('modals.promotion_work_applied')
 @stop
 @section('js')
-    <script src="{{ asset('js/outline-list.js') }}?v=1"></script>
+    <script src="{{ asset('js/outline-list.js') }}?v=2"></script>
     @include('js.promotion_work_applied')
 @stop

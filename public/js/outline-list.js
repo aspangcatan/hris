@@ -4,8 +4,6 @@
  * app/Services/OutlineList.php mirrors these rules for saving and printing.
  */
 (function (root) {
-    const MAX_LENGTH = 255; // database column, including the leading tab
-
     function toLetters(n) {
         let s = "";
         for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s;
@@ -69,11 +67,6 @@
     /** Stored descriptions back to editable text. */
     function toText(descriptions) {
         return descriptions.join("\n");
-    }
-
-    /** 1-based position of the first item that does not fit the column, or 0. */
-    function firstTooLong(items) {
-        return items.findIndex(it => Array.from(it.text).length + (it.level === 2 ? 1 : 0) > MAX_LENGTH) + 1;
     }
 
     /** Indents (or outdents) the lines touched by the selection. Returns false if nothing changed. */
@@ -143,6 +136,6 @@
         });
     }
 
-    root.OutlineList = {parse, rows, normalize, toText, firstTooLong, shift, normalizeField, attach, MAX_LENGTH};
+    root.OutlineList = {parse, rows, normalize, toText, shift, normalizeField, attach};
     if (typeof module !== "undefined" && module.exports) module.exports = root.OutlineList;
 })(typeof window !== "undefined" ? window : globalThis);
